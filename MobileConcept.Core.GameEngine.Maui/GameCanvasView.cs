@@ -54,6 +54,16 @@ public sealed class GameCanvasView : ContentView, IDisposable
     // Surface de la carte graphique : Metal (iOS), Vulkan ou OpenGL (Android). Remplaçable à chaud (repli Vulkan → OpenGL).
     private View? gpuView;
     private Action? invalidateGpu;
+#if ANDROID
+    // Android compose la fenêtre en deux temps : le fil de la carte graphique dessine la scène dans une texture, puis le fil
+    // de rendu de la fenêtre prend la dernière texture prête. Demandé pendant le rappel d'image, le dessin finissait tantôt
+    // avant, tantôt après cette prise : l'image restait figée un rafraîchissement puis sautait de deux pas. Le dessin est
+    // donc demandé par un message posté, traité juste après l'image en cours : chaque image de la fenêtre prend exactement
+    // une nouvelle image de la scène (mesures dans MobileConcept.Core.GameEngine/README.md).
+    private readonly Android.OS.Handler gpuHandler = new(Android.OS.Looper.MainLooper!);
+    private Java.Lang.Runnable? gpuRender;
+    private bool gpuRenderPosted;
+#endif
     /// <summary>API graphique Android du mode carte graphique. Vulkan est essayé si l'appareil déclare Vulkan 1.1, avec repli automatique sur OpenGL en cas d'échec.</summary>
     public static AndroidGpuApi AndroidGpu { get; set; } = AndroidGpuApi.OpenGL;
     /// <summary>API réellement utilisée : « Metal », « Vulkan », « OpenGL » ou « processeur ».</summary>
@@ -142,7 +152,7 @@ public sealed class GameCanvasView : ContentView, IDisposable
         if (gpuView is not null)
         {
             long t1 = FrameDiagnostics ? Stopwatch.GetTimestamp() : 0;
-            Record(); invalidateGpu?.Invoke();
+            Record(); RequestGpuRender();
             long t2 = FrameDiagnostics ? Stopwatch.GetTimestamp() : 0;
             FrameAdvanced?.Invoke(this, EventArgs.Empty);
             if (FrameDiagnostics) { lastRecordMs = Stopwatch.GetElapsedTime(t1, t2).TotalMilliseconds; lastAdvancedMs = Stopwatch.GetElapsedTime(t2).TotalMilliseconds; diagnostics.Allocated(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore); }
@@ -152,6 +162,17 @@ public sealed class GameCanvasView : ContentView, IDisposable
         SyncOverlay(hasOverlay);
         canvas.InvalidateSurface(); if (hasOverlay) overlay.InvalidateSurface();
         FrameAdvanced?.Invoke(this, EventArgs.Empty);
+    }
+    /// <summary>Demande le dessin de la surface de la carte graphique pour l'image que le tic vient d'enregistrer.</summary>
+    private void RequestGpuRender()
+    {
+#if ANDROID
+        if (gpuRenderPosted) return;
+        gpuRenderPosted = true;
+        gpuHandler.Post(gpuRender ??= new Java.Lang.Runnable(() => { gpuRenderPosted = false; if (!disposed) invalidateGpu?.Invoke(); }));
+#else
+        invalidateGpu?.Invoke();
+#endif
     }
     private void Paint(object? sender, SKPaintSurfaceEventArgs e)
     {
