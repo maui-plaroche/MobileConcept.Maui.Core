@@ -191,3 +191,20 @@ Règles tirées de Sokoban World (mesures dans son dépôt : `documents/claude-i
 3. **Masquer le reste par un écran de transition opaque** (carte d'étape, rideau) : le travail inévitable (changement de panneaux, collecte du ramasse-miettes, reconstruction) se fait pendant qu'il couvre tout l'écran, puis l'animation de sortie dévoile la nouvelle scène.
 4. **Éliminer les coûts de première utilisation.** Sur Android, compiler l'application en Release avec `AndroidEnableProfiledAot=false` (précompilation complète) : sinon le premier usage d'un chemin de code (premier geste, première mise en page) est compilé à la volée et coûte 30 à 45 ms. Coût : APK plus gros (+11,6 Mo dans Sokoban World) et compilation plus longue.
 5. **Animations qui tournent pendant un blocage** : seules les animations confiées au système (vecteur animé Android sur son fil de rendu, Core Animation sur iOS) continuent pendant que le fil d'interface est occupé ; une animation MAUI ou Skia se fige.
+
+## Dessin demandé après l'image en cours sur Android (1er décembre 2026)
+
+Défaut : en mode carte graphique sur Android, `GameCanvasView` demandait le dessin de sa surface (`SKGLView` ou `VulkanTextureView`, toutes deux des `TextureView`) pendant le rappel d'image du `Choreographer`. Android compose la fenêtre en deux temps : le fil de la carte graphique dessine la scène dans une texture, puis le fil de rendu de la fenêtre prend la dernière texture prête. Selon que le dessin finissait avant ou après cette prise, l'image de la scène arrivait à l'écran au rafraîchissement courant ou au suivant : par moments la scène restait figée une image, puis avançait de deux pas. Le même défaut avait été mesuré le 30 novembre 2026 sur la roue de la chance de Sokoban World (`WheelCanvas`).
+
+Correctif : le tic enregistre toujours la scène pendant le rappel d'image, mais demande le dessin par un message posté sur le fil d'interface (`Handler.Post`), traité juste après l'image en cours. Le dessin dispose alors de presque tout un rafraîchissement, et chaque image de la fenêtre prend exactement une nouvelle image de la scène. Coût : un rafraîchissement de retard constant, au lieu d'un retard qui oscille entre zéro et un. iOS (Metal, dessin sur le fil d'interface) n'est pas concerné.
+
+Mesure (Sokoban World sur Pixel 7a, écran à 60 Hz, surface Vulkan, vue 3D masquée) : une scène d'essai dessine une barre qui avance d'un pas par tic ; l'écran est filmé 10 s (`adb shell screenrecord`) et le pas de la barre est relevé entre deux images filmées. Les deux réglages sont alternés dans la même session.
+
+| Réglage | Images filmées | Barre figée (pas de 0) | Double pas | Pas normal |
+|---|---:|---:|---:|---:|
+| Dessin demandé pendant le rappel (avant), 1er essai | 593 | 19 | 26 | 547 |
+| Dessin demandé pendant le rappel (avant), 2e essai | 592 | 18 | 28 | 545 |
+| Dessin posté après l'image (après), 1er essai | 596 | 0 | 1 | 594 |
+| Dessin posté après l'image (après), 2e essai | 600 | 1 | 2 | 596 |
+
+Limites : mesuré sur un seul téléphone, avec la surface Vulkan seulement (la surface OpenGL suit le même chemin dans le code mais n'a pas été filmée) ; dans Sokoban World, le canevas ne dessine plus que le ciel et le fond du plateau sous la vue 3D, donc le défaut y était peu visible.
