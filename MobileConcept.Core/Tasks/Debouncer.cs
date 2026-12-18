@@ -37,6 +37,19 @@ public class Debouncer
         }
     }
 
+    /// <summary>
+    /// Cancels the pending operation, if any, without running it. The debouncer stays
+    /// usable: the next <see cref="DebounceAsync"/> call starts a new delay. An action
+    /// that is already running sees its token cancelled.
+    /// </summary>
+    public void Cancel()
+    {
+        var pending = _cancellationTokenSource;
+        _cancellationTokenSource = null;
+        pending?.Cancel();
+        pending?.Dispose();
+    }
+
     public void Dispose()
     {
         _cancellationTokenSource?.Cancel();
