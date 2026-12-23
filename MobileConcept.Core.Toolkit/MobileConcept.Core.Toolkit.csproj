@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <!-- Paquet né avec la migration .NET 11 / MAUI 11 : composants d'interface
+             qui ne dépendent d'aucune API interne de MAUI (contrairement aux
+             popups du CommunityToolkit, liées à une version précise de MAUI). -->
+        <TargetFrameworks>net11.0-android;net11.0-ios</TargetFrameworks>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <SingleProject>true</SingleProject>
+        <UseMaui>true</UseMaui>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <IsAotCompatible>true</IsAotCompatible>
+
+        <!-- Métadonnées NuGet -->
+        <Title>MobileConcept.Core.Toolkit</Title>
+        <PackageId>MobileConcept.Core.Toolkit</PackageId>
+        <Version>1.0.0</Version>
+        <Authors>Paulin Laroche</Authors>
+        <Company>Mobile Concept</Company>
+        <Description>UI building blocks for .NET MAUI 11 (iOS + Android) built on public MAUI APIs only. NativePopup shows any MAUI view in a native modal window (Android Dialog, iOS view controller) above pages, modals and bottom sheets.</Description>
+        <PackageTags>maui, dotnet, mobile, android, ios, popup, dialog, toolkit, cross-platform</PackageTags>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <Copyright>© Mobile Concept. All rights reserved.</Copyright>
+        <PackageProjectUrl>https://github.com/maui-plaroche/MobileConcept.Maui.Core</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/maui-plaroche/MobileConcept.Maui.Core.git</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+
+        <Product>$(AssemblyName) ($(TargetFramework))</Product>
+        <PackageVersion>$(Version)$(VersionSuffix)</PackageVersion>
+        <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+        <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <NeutralLanguage>en</NeutralLanguage>
+        <Configurations>Debug;Release</Configurations>
+
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
+
+        <NoBuild>false</NoBuild>
+        <IncludeBuildOutput>true</IncludeBuildOutput>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    </ItemGroup>
+
+</Project>
