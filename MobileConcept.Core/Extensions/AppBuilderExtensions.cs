@@ -79,42 +79,55 @@ public static class AppBuilderExtensions
 #if IOS
             events.AddiOS(ios =>
             {
-                ios.OnActivated(app =>
-                {
-                    var services = IPlatformApplication.Current?.Services;
-
-                    if (services?.GetService<IAppLifecycle>() is AppLifecycle lifecycle)
-                        Microsoft.Maui.Controls.Application.Current?.Dispatcher
-                            .DispatchAsync(lifecycle.RaiseEnterForegroundAsync);
-
-                    var navigationService = services?.GetRequiredService<INavigationService>();
-                    var currentPage = navigationService?.GetCurrentPage();
-                    if (currentPage is IAppLifeCycleContentPage lifeCyclePage)
-                    {
-                        currentPage.Dispatcher?.DispatchAsync(lifeCyclePage.OnAppEnterForegroundAsync);
-                    }
-                });
-                ios.OnResignActivation(app =>
-                {
-                    var services = IPlatformApplication.Current?.Services;
-
-                    if (services?.GetService<IAppLifecycle>() is AppLifecycle lifecycle)
-                        Microsoft.Maui.Controls.Application.Current?.Dispatcher
-                            .DispatchAsync(lifecycle.RaiseEnterBackgroundAsync);
-
-                    var navigationService = services?.GetRequiredService<INavigationService>();
-                    var currentPage = navigationService?.GetCurrentPage();
-                    if (currentPage is IAppLifeCycleContentPage lifeCyclePage)
-                    {
-                        currentPage.Dispatcher?.DispatchAsync(lifeCyclePage.OnAppEnterBackgroundAsync);
-                    }
-                });
+                // Two sets of hooks, only one of which fires for a given app:
+                // - application-level (apps without UIApplicationSceneManifest);
+                // - scene-level (apps using the UIKit scene lifecycle, mandatory
+                //   when building with the iOS 27 SDK / Xcode 27: UIKit then no
+                //   longer calls applicationDidBecomeActive / WillResignActive).
+                ios.OnActivated(_ => RaiseIosEnterForeground());
+                ios.OnResignActivation(_ => RaiseIosEnterBackground());
+                ios.SceneOnActivated(_ => RaiseIosEnterForeground());
+                ios.SceneOnResignActivation(_ => RaiseIosEnterBackground());
             });
 #endif
         });
-        
-       
+
+
 
         return builder;
     }
+
+#if IOS
+    private static void RaiseIosEnterForeground()
+    {
+        var services = IPlatformApplication.Current?.Services;
+
+        if (services?.GetService<IAppLifecycle>() is AppLifecycle lifecycle)
+            Microsoft.Maui.Controls.Application.Current?.Dispatcher
+                .DispatchAsync(lifecycle.RaiseEnterForegroundAsync);
+
+        var navigationService = services?.GetRequiredService<INavigationService>();
+        var currentPage = navigationService?.GetCurrentPage();
+        if (currentPage is IAppLifeCycleContentPage lifeCyclePage)
+        {
+            currentPage.Dispatcher?.DispatchAsync(lifeCyclePage.OnAppEnterForegroundAsync);
+        }
+    }
+
+    private static void RaiseIosEnterBackground()
+    {
+        var services = IPlatformApplication.Current?.Services;
+
+        if (services?.GetService<IAppLifecycle>() is AppLifecycle lifecycle)
+            Microsoft.Maui.Controls.Application.Current?.Dispatcher
+                .DispatchAsync(lifecycle.RaiseEnterBackgroundAsync);
+
+        var navigationService = services?.GetRequiredService<INavigationService>();
+        var currentPage = navigationService?.GetCurrentPage();
+        if (currentPage is IAppLifeCycleContentPage lifeCyclePage)
+        {
+            currentPage.Dispatcher?.DispatchAsync(lifeCyclePage.OnAppEnterBackgroundAsync);
+        }
+    }
+#endif
 }
