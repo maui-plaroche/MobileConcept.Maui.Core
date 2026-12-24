@@ -18,8 +18,8 @@
         <Version>1.0.0</Version>
         <Authors>Paulin Laroche</Authors>
         <Company>Mobile Concept</Company>
-        <Description>UI building blocks for .NET MAUI 11 (iOS + Android) built on public MAUI APIs only. NativePopup shows any MAUI view in a native modal window (Android Dialog, iOS view controller) above pages, modals and bottom sheets.</Description>
-        <PackageTags>maui, dotnet, mobile, android, ios, popup, dialog, toolkit, cross-platform</PackageTags>
+        <Description>UI building blocks for .NET MAUI 11 (iOS + Android) built on public MAUI APIs only. NativePopup shows any MAUI view in a native modal window (Android Dialog, iOS view controller) above pages, modals and bottom sheets. EdgeToEdgeMapView keeps an iOS MapKit map edge to edge under the status bar when the app is built with the iOS 27 SDK.</Description>
+        <PackageTags>maui, dotnet, mobile, android, ios, popup, dialog, mapkit, map, toolkit, cross-platform</PackageTags>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <Copyright>© Mobile Concept. All rights reserved.</Copyright>
         <PackageProjectUrl>https://github.com/maui-plaroche/MobileConcept.Maui.Core</PackageProjectUrl>
