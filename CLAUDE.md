@@ -16,6 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 |---|---|---|---|
 | `MobileConcept.Core` | `MobileConcept.Core` 1.0.6 | `net10.0-android`, `net10.0-ios` | MVVM base classes, lifecycle, navigation, bootstrapper, tasks, RoP, image helpers |
 | `MobileConcept.Core.FCMPushNotifications` | `MobileConcept.Core.FCMPushNotifications` 1.0.0 | `net10.0-android`, `net10.0-ios` | Native Firebase Cloud Messaging push (see its README) |
+| `MobileConcept.Core.Maps` | `MobileConcept.Core.Maps` 0.1.0 | `net10.0-android`, `net10.0-ios` | Native map control and base handlers (MapKit, Google Maps), iOS edge-to-edge map (see its README) |
 | `MobileConcept.Core.GameEngine` | `MobileConcept.Core.GameEngine` 0.1.0 | `net10.0` | 2.5D game engine core: scene contract, isometric projection, sprite animation, particles, bounded texture cache, swipe gestures |
 | `MobileConcept.Core.GameEngine.Maui` | 0.1.0 | `net10.0-android`, `net10.0-ios` | MAUI host for the engine: `GameCanvasView` (display-synced loop, GPU rendering: Metal on iOS, OpenGL or opt-in Vulkan on Android, up to 120 Hz), native overlays, frame diagnostics |
 | `MobileConcept.Core.GameEngine.Tests` | not packed | `net10.0` | xUnit tests for the engine core |

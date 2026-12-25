@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <!-- .NET 10 : consommable par les apps .NET 10 comme .NET 11. -->
+        <TargetFrameworks>net10.0-android;net10.0-ios</TargetFrameworks>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <SingleProject>true</SingleProject>
+        <UseMaui>true</UseMaui>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <IsAotCompatible>true</IsAotCompatible>
+
+        <!-- Métadonnées NuGet -->
+        <Title>MobileConcept.Core.Maps</Title>
+        <PackageId>MobileConcept.Core.Maps</PackageId>
+        <Version>0.1.0</Version>
+        <Authors>Paulin Laroche</Authors>
+        <Company>Mobile Concept</Company>
+        <Description>Native map component for .NET MAUI (iOS + Android): a portable NativeMapView control and one base handler per platform (MapKit on iOS, Google Maps on Android) that carry the plumbing: map creation and lifecycle, navigation, visible region, and an iOS map that stays edge to edge under the status bar. App-specific drawing stays in the app.</Description>
+        <PackageTags>maui, dotnet, mobile, android, ios, map, mapkit, google-maps, handler, cross-platform</PackageTags>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <Copyright>© Mobile Concept. All rights reserved.</Copyright>
+        <PackageProjectUrl>https://github.com/maui-plaroche/MobileConcept.Maui.Core</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/maui-plaroche/MobileConcept.Maui.Core.git</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+
+        <Product>$(AssemblyName) ($(TargetFramework))</Product>
+        <PackageVersion>$(Version)$(VersionSuffix)</PackageVersion>
+        <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+        <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <NeutralLanguage>en</NeutralLanguage>
+        <Configurations>Debug;Release</Configurations>
+
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">23.0</SupportedOSPlatformVersion>
+
+        <NoBuild>false</NoBuild>
+        <IncludeBuildOutput>true</IncludeBuildOutput>
+
+        <!-- NU1608 : le SDK Google Maps demande des AndroidX plus récents que ceux
+             du MAUI de la lib. Sans objet ici : c'est l'app qui fixe le jeu
+             AndroidX final (FuelMap et VoxMap épinglent déjà Fragment et Lifecycle). -->
+        <NoWarn>$(NoWarn);NU1608</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    </ItemGroup>
+
+    <!-- SDK Google Maps natif : Android seulement (iOS utilise MapKit, fourni par le système). -->
+    <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+        <PackageReference Include="Xamarin.GooglePlayServices.Maps" Version="119.2.0.4" />
+    </ItemGroup>
+
+</Project>
