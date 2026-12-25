@@ -1,8 +1,8 @@
 # MobileConcept.Core.FCMPushNotifications
 
 Native FCM push notifications for .NET MAUI (iOS + Android), with backend-agnostic
-token registration and topic management. **Transport-only** abstraction — the
-consuming app declines categories and payload conventions.
+token registration and topic management. **Transport-only** abstraction: the
+consuming app defines its own categories and payload conventions.
 
 ## Install
 
@@ -10,46 +10,83 @@ consuming app declines categories and payload conventions.
 dotnet add package MobileConcept.Core.FCMPushNotifications
 ```
 
-Multi-target : `net10.0-android` + `net10.0-ios`. Requires MAUI 10+.
+Multi-target: `net10.0-android` + `net10.0-ios`. Requires MAUI 10+, Android API 23+, iOS 15+.
 
 ## Quickstart
 
 ### 1. Place Firebase config files
 
-Download from [Firebase Console](https://console.firebase.google.com) :
+Download from [Firebase Console](https://console.firebase.google.com):
 
 ```
-Platforms/Android/google-services.json           # or google-services.{Debug|Release}.json
-Platforms/iOS/GoogleService-Info.plist           # or GoogleService-Info.{Debug|Release}.plist
+Platforms/Android/google-services.json
+Platforms/iOS/GoogleService-Info.plist
 ```
 
-The package's MSBuild `.targets` auto-declares them and supports per-Configuration
-swap (Debug/Release) if you maintain separate dev/prod Firebase projects.
+Installed from NuGet, the package's MSBuild `.targets` declares these two files
+for you when they exist. With a project reference the `.targets` is not imported:
+declare them in your app's `.csproj`.
+
+```xml
+<ItemGroup Condition="$(TargetFramework.Contains('-android'))">
+    <GoogleServicesJson Include="Platforms\Android\google-services.json" />
+</ItemGroup>
+<ItemGroup Condition="$(TargetFramework.Contains('-ios'))">
+    <BundleResource Include="Platforms\iOS\GoogleService-Info.plist">
+        <Link>GoogleService-Info.plist</Link>
+    </BundleResource>
+</ItemGroup>
+```
 
 ### 2. Configure in `MauiProgram.cs`
 
 ```csharp
-.UseFCMPushNotifications(opts =>
+using MobileConcept.Core.FCMPushNotifications;
+
+builder.UseFCMPushNotifications(opts =>
 {
     opts.RegisterTokenEndpoint   = new Uri("https://api.example.com/api/me/push/token");
     opts.UnregisterTokenEndpoint = new Uri("https://api.example.com/api/me/push/token");
     opts.AccessTokenProvider     = ct => myAuthStorage.GetAccessTokenAsync(ct);
-    opts.DefaultSmallIconResourceId = Resource.Drawable.ic_notif;
     opts.AndroidChannels = new[]
     {
-        new AndroidChannelDescriptor("orders", "Commandes", Importance.High),
+        new AndroidChannelDescriptor("orders", "Orders", Importance.High),
         new AndroidChannelDescriptor("promos", "Promotions", Importance.Low),
     };
-    opts.ChannelIdDataField = "category";        // ou "channelId" (default)
-    opts.FallbackChannelId  = "default";
-})
+    opts.ChannelIdDataField = "category";        // data key that names the channel ("channelId" by default)
+    opts.FallbackChannelId  = "general";         // used when that key is absent or unknown
+    opts.ShowNotificationInForeground = true;    // false by default: only the event is raised
+#if ANDROID
+    opts.DefaultSmallIconResourceId = Resource.Drawable.ic_notif;   // monochrome icon, Android only
+#endif
+});
+
+var app = builder.Build();
+
+// Create the service at startup: taps and token rotation are handled from then on,
+// and on Android a message that starts the process can be displayed.
+app.Services.GetRequiredService<IPushNotificationService>();
+return app;
 ```
+
+`RegisterTokenEndpoint`, `UnregisterTokenEndpoint` and `AccessTokenProvider` are
+required: `UseFCMPushNotifications` throws `InvalidOperationException` at startup
+when one is missing. Without `DefaultSmallIconResourceId`, Android shows a white
+square in place of the icon.
+
+On Android the package creates your channels at startup, plus one channel with the
+id `FallbackChannelId`, always named "Notifications". Keep that id different from
+the ids of `AndroidChannels`: a channel declared under the same id is not created,
+and the category shows as "Notifications" in the system settings. An existing
+channel is never modified, so the user's own settings are kept.
 
 ### 3. Init at platform entry points
 
 **`Platforms/Android/MainActivity.cs`**
 
 ```csharp
+using MobileConcept.Core.FCMPushNotifications.Platforms.Android;
+
 protected override void OnCreate(Bundle? savedInstanceState)
 {
     FcmPlatformInit.Initialize(this);   // BEFORE base.OnCreate
@@ -66,23 +103,33 @@ protected override void OnNewIntent(Intent? intent)
 **`Platforms/iOS/AppDelegate.cs`**
 
 ```csharp
+using Foundation;
+using MobileConcept.Core.FCMPushNotifications.Platforms.iOS;
+using UIKit;
+
 public override bool FinishedLaunching(UIApplication app, NSDictionary? launchOptions)
 {
     FcmPlatformInit.Initialize(launchOptions);   // BEFORE base.FinishedLaunching
     return base.FinishedLaunching(app, launchOptions);
 }
+
+// Required: the Firebase proxy is disabled (step 4), so the APNs token is handed
+// to Firebase by the app. Without it, RegisterDeviceAsync ends in "token_timeout".
+[Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]
+public void RegisteredForRemoteNotifications(UIApplication application, NSData deviceToken)
+    => FcmPlatformInit.SetApnsToken(deviceToken);
 ```
 
 ### 4. iOS Entitlements + Info.plist
 
-`Platforms/iOS/Entitlements.plist` :
+`Platforms/iOS/Entitlements.plist`:
 
 ```xml
 <key>aps-environment</key>
 <string>development</string>   <!-- or "production" for App Store -->
 ```
 
-`Platforms/iOS/Info.plist` :
+`Platforms/iOS/Info.plist`:
 
 ```xml
 <key>FirebaseAppDelegateProxyEnabled</key><false/>
@@ -94,38 +141,58 @@ Also enable **Push Notifications capability** in your Apple Developer provisioni
 ### 5. Use `IPushNotificationService` in your app
 
 ```csharp
-public class MyViewModel
+using System.Diagnostics;
+using MobileConcept.Core.FCMPushNotifications;
+
+public class PushCoordinator
 {
     private readonly IPushNotificationService _push;
 
-    public MyViewModel(IPushNotificationService push)
+    public PushCoordinator(IPushNotificationService push)
     {
         _push = push;
 
-        // Subscribe to events
-        push.TokenRefreshed       += (_, token) => _logger.Log($"FCM token refreshed: {token[..10]}...");
-        push.NotificationReceived += (_, payload) => DisplayInAppBanner(payload);
+        push.TokenRefreshed       += (_, token) => Debug.WriteLine($"FCM token: {token[..10]}...");
+        push.NotificationReceived += (_, payload) => ShowInAppBanner(payload.Title, payload.Body);
         push.NotificationTapped   += (_, payload) => Navigate(payload.Data.GetValueOrDefault("deepLink"));
 
-        // Cold start
+        // App started by a tap on a notification
         if (push.GetInitialNotification() is { } cold)
             Navigate(cold.Data.GetValueOrDefault("deepLink"));
     }
 
-    public async Task ActivateNotificationsAsync()
+    public async Task<bool> ActivateNotificationsAsync()
     {
-        var perm = await _push.RequestPermissionAsync();
-        if (perm.Granted)
-            await _push.RegisterDeviceAsync();
-        else if (perm.ShouldShowSettings)
-            await _push.OpenSystemSettingsAsync();
+        var permission = await _push.RequestPermissionAsync();
+        if (!permission.Granted)
+        {
+            // ShouldShowSettings is true once the permission is refused: explain,
+            // then offer a button that calls OpenSystemSettingsAsync().
+            CanOpenSettings = permission.ShouldShowSettings;
+            return false;
+        }
+
+        var result = await _push.RegisterDeviceAsync();
+        if (!result.Success)
+            Debug.WriteLine($"Push registration failed: {result.Error}");
+        return result.Success;
     }
 
-    public async Task LogoutAsync()
-    {
-        await _push.UnregisterDeviceAsync();
-    }
+    public Task OpenSettingsAsync() => _push.OpenSystemSettingsAsync();
+
+    public Task LogoutAsync() => _push.UnregisterDeviceAsync();
 }
+```
+
+Topics, and clearing what is already displayed:
+
+```csharp
+await _push.SubscribeToTopicAsync("news");
+await _push.UnsubscribeFromTopicAsync("news");
+
+// For instance when the app comes back to the foreground:
+// removes the displayed notifications, and the badge on iOS.
+await _push.ClearBadgesAndNotificationsAsync();
 ```
 
 ## API surface
@@ -136,20 +203,30 @@ public class MyViewModel
 |---|---|
 | `IsPermissionGranted` | Live OS check |
 | `CurrentToken` | Cached FCM token |
-| `RequestPermissionAsync` | Triggers OS popup (1 shot only) |
-| `OpenSystemSettingsAsync` | Deep-link to OS settings (for previously denied) |
-| `RegisterDeviceAsync` | Fetch token + POST to backend |
-| `UnregisterDeviceAsync` | DELETE backend + unsubscribe topics |
+| `RequestPermissionAsync` | Shows the OS popup when the OS still allows it; returns `PermissionResult(Granted, ShouldShowSettings)`. Before Android 13 there is no popup and the result is granted. |
+| `OpenSystemSettingsAsync` | Opens the app's page in the OS settings (its notification settings on Android 8+) |
+| `RegisterDeviceAsync` | Fetches the token and POSTs it to your backend; returns `RegisterResult(Success, Token, Error)` |
+| `UnregisterDeviceAsync` | DELETE on your backend for the token registered in this session, then unsubscribes the topics subscribed in this session. Best effort: failures are logged, not thrown. |
 | `SubscribeToTopicAsync(topic)` | FCM topic subscription |
 | `UnsubscribeFromTopicAsync(topic)` | |
-| `event TokenRefreshed` | FCM rotates the token (rare) |
-| `event NotificationReceived` | App foreground |
-| `event NotificationTapped` | Tap from background / killed |
-| `GetInitialNotification()` | Cold start payload (one-shot) |
+| `ClearBadgesAndNotificationsAsync()` | Removes the displayed notifications (both platforms) and the icon badge (iOS) |
+| `event TokenRefreshed` | A token was issued or rotated; the package also sends it to your backend |
+| `event NotificationReceived` | A message arrived while the app is in the foreground |
+| `event NotificationTapped` | The user tapped a notification while the app was running |
+| `GetInitialNotification()` | The notification whose tap started the app (one-shot) |
+
+`RegisterResult.Error` is `null` on success. Otherwise: `permission_denied`,
+`token_empty` (Android), `token_timeout` (iOS: no FCM token within 8 seconds, see
+step 3), `no_auth_token` (iOS: `AccessTokenProvider` returned nothing),
+`backend_register_failed` (Android) or `http_<status>` (iOS) when the token did
+not reach your backend, or the message of the exception.
+
+`NotificationPayload` carries `Title`, `Body` and `Data`, a read-only dictionary
+of every key of the message.
 
 ### Backend conventions
 
-The package sends to your `RegisterTokenEndpoint` :
+The package sends to your `RegisterTokenEndpoint`:
 
 ```jsonc
 POST /api/me/push/token
@@ -158,18 +235,21 @@ Authorization: Bearer <jwt>
   "token":      "<FCM token>",
   "platform":   "ios" | "android",
   "appVersion": "1.0.0",
-  "locale":     "fr-FR"
+  "locale":     "fr-FR"              // iOS sends its locale identifier, e.g. "fr_FR"
 }
 ```
 
-Backend response is ignored (best-effort fire-and-update). For a full backend
-implementation reference, see `MobileConcept.Server.FCMPushNotifications` (not yet
-released — see [VoxMap.API/Push](https://github.com/maui-plaroche/VoxMap)).
+A non-success status makes `RegisterDeviceAsync` return `Success = false`; the
+body of the response is not read. Nothing is sent while `AccessTokenProvider`
+returns `null` or an empty string.
+
+`UnregisterDeviceAsync` sends `DELETE` to `UnregisterTokenEndpoint`, with the same
+`Authorization` header and the body `{ "token": "<FCM token>" }`.
 
 ### Payload data convention
 
-The package only knows about `title` and `body` in `data[]`. All other keys
-are pass-through. Define your app's conventions :
+The package only knows about `title` and `body` in `data`. All other keys
+are pass-through. Define your app's conventions:
 
 ```jsonc
 {
@@ -180,30 +260,48 @@ are pass-through. Define your app's conventions :
     "type":       "order_shipped",
     "deepLink":   "myapp://orders/123",
     "orderId":    "123"
+  },
+  "android": { "priority": "high" },
+  "apns": {
+    "headers": { "apns-priority": "10" },
+    "payload": { "aps": { "alert": { "title": "Hello", "body": "World" }, "sound": "default" } }
   }
 }
 ```
 
+The two platforms do not display a message the same way:
+
+- **Android**: the package builds the notification itself from `data.title` and
+  `data.body`, in the channel named by `data[ChannelIdDataField]`.
+- **iOS**: the system displays the `aps.alert` part; the package does not build a
+  notification. It reads the other keys of the payload for the events.
+
+Send both parts, as above, to reach the two platforms with one message.
+
 ## FAQ
 
-**Q. Why data-only payloads (no `notification` field) ?**
-A. With `notification`, Android auto-displays even in background (you lose control)
-and Android does NOT call `OnMessageReceived` for `data`-only-in-background. With
-data-only, your `FcmAndroidService` is always invoked, giving you full control.
+**Q. Why data-only payloads (no `notification` field) on Android?**
+A. With a `notification` field, Android displays the message itself while the app
+is in the background, and the package is not called: no channel routing, no
+payload on the tap. With data-only messages, `FcmAndroidService` is called in the
+foreground and in the background, and the package builds the notification.
 
-**Q. Why doesn't `RequestPermissionAsync` re-show the popup when I call it twice ?**
-A. iOS hard-coded behavior — once denied, the OS popup is dead. The package returns
-`PermissionResult(Granted: false, ShouldShowSettings: true)` so you can route
-the user to OS settings.
+**Q. Why doesn't `RequestPermissionAsync` re-show the popup when I call it twice?**
+A. On iOS, once the user has refused, the OS never shows the popup again. On
+Android 13+, the OS stops showing it after repeated refusals. In both cases the
+package returns `PermissionResult(Granted: false, ShouldShowSettings: true)` so
+you can route the user to the OS settings.
 
-**Q. AOT-compatible ?**
-A. Yes, `<IsAotCompatible>true</IsAotCompatible>`. Internal types use no reflection
-for serialization (manual `Dictionary<string,string>` reads).
+**Q. AOT-compatible?**
+A. The package sets `<IsAotCompatible>true</IsAotCompatible>`, and the requests to
+your backend use source-generated JSON.
 
-**Q. Multi-env Firebase (dev/prod) ?**
-A. Maintain `google-services.Debug.json` + `google-services.Release.json` (and
-likewise for iOS). The MSBuild `.targets` copies the right one at build time
-based on `$(Configuration)`.
+**Q. Multi-env Firebase (dev/prod)?**
+A. The `.targets` copies `google-services.Debug.json` or
+`google-services.Release.json` over `google-services.json` according to
+`$(Configuration)` (and likewise for the iOS `.plist`). The copy runs late in the
+build and has not been validated from a NuGet install: after a change of
+configuration, check which Firebase project the build points to before you ship it.
 
 ## License
 
