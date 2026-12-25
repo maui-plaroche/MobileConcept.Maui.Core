@@ -184,6 +184,9 @@ A tile that fails (network error, non-success status, empty body, exception in
 runs on the loading threads of Google Maps, a few at a time: a slow tile source
 delays the tiles that follow.
 
+The two platforms do not stack the layer the same way: on iOS the tiles cover the
+labels of the base map, on Android those labels stay above the tiles.
+
 ```csharp
 public sealed class CachedTiles(ITileStore store) : MapTileLayer
 {
