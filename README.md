@@ -8,6 +8,8 @@ Essential core library for .NET MAUI applications. Provides utilities, base clas
 |---|---|---|---|
 | `MobileConcept.Core` | 1.0.6 | MVVM base classes, lifecycle, navigation, bootstrapper, tasks, image helpers (this page) | this README |
 | `MobileConcept.Core.FCMPushNotifications` | 1.0.0 | Native Firebase Cloud Messaging push for iOS and Android | [README](MobileConcept.Core.FCMPushNotifications/README.md) |
+| `MobileConcept.Core.Maps` | 0.1.0 | Native map without `Microsoft.Maui.Controls.Maps` (MapKit on iOS, Google Maps on Android): fly-over navigation, pins drawn by the app with clustering, tile layer, map taps, iOS edge-to-edge map | [README](MobileConcept.Core.Maps/README.md) |
+| `MobileConcept.Core.Toolkit` | 1.0.0 | UI building blocks for .NET MAUI 11: `NativePopup` shows any MAUI view in a native modal window | [README](MobileConcept.Core.Toolkit/README.md) |
 | `MobileConcept.Core.GameEngine` | 0.1.0 | 2.5D game engine core on SkiaSharp (scene contract, projection, sprites, particles, texture cache) | [README (French)](MobileConcept.Core.GameEngine/README.md) |
 | `MobileConcept.Core.GameEngine.Maui` | 0.1.0 | MAUI host for the engine: display-synced loop up to 120 Hz, GPU rendering (Metal on iOS, OpenGL or Vulkan on Android), native overlays | [README (French)](MobileConcept.Core.GameEngine.Maui/README.md) |
 
