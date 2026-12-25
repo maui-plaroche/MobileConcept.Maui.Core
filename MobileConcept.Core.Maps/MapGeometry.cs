@@ -4,6 +4,9 @@ namespace MobileConcept.Core.Maps;
 /// demi-largeur de la zone qui doit tenir à l'écran, en kilomètres.</summary>
 public readonly record struct MapRegion(double Latitude, double Longitude, double RadiusKm);
 
+/// <summary>Un point de la carte, en degrés.</summary>
+public readonly record struct MapCoordinate(double Latitude, double Longitude);
+
 /// <summary>Zone réellement visible à l'écran, en degrés.</summary>
 public sealed record MapBounds(double LatMin, double LatMax, double LonMin, double LonMax)
 {

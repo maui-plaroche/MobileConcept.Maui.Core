@@ -195,4 +195,15 @@ public class NativeMapView : View
         IsMapReady = ready;
         if (ready) MapReady?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// L'utilisateur a touché la carte, ailleurs que sur un pin ou sur sa
+    /// position. Un double toucher (zoom) ne lève rien ; le signal arrive donc
+    /// une fois le délai du double toucher passé.
+    /// </summary>
+    public event EventHandler<MapCoordinate>? MapTapped;
+
+    /// <summary>Réservé aux handlers : signale le point touché.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void SendMapTapped(MapCoordinate coordinate) => MapTapped?.Invoke(this, coordinate);
 }

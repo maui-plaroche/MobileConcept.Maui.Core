@@ -11,7 +11,8 @@ namespace MobileConcept.Core.Maps;
 /// <summary>
 /// Handler iOS d'une <see cref="NativeMapView"/> : crée la carte MapKit, lui
 /// pose son délégué, applique la région demandée (y compris celle émise avant
-/// la connexion), signale la zone visible et affiche les pins. Utilisable tel
+/// la connexion), signale la zone visible et les touchers et affiche les pins.
+/// Utilisable tel
 /// quel (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app
 /// en dérive seulement pour ajouter ce que la carte ne sait pas faire :
 /// <code>
@@ -46,6 +47,7 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     private int _navigation;
     private bool _flyingOver;
     private bool _regionSkipped;
+    private UITapGestureRecognizer? _tap;
     private bool _rendered;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
@@ -68,6 +70,9 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     {
         if (_rendered || ((IElementHandler)this).VirtualView is not TMap view) return;
         _rendered = true;
+
+        // Les gestes de MapKit existent à coup sûr une fois la carte rendue.
+        if (_tap is { } tap) RequireDoubleTapsToFail(PlatformView, tap);
         view.SendMapReady(true);
     }
 
@@ -90,6 +95,8 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         _delegate = CreateMapDelegate();
         platformView.Delegate = _delegate;
         _pinLayer = new MapKitPinLayer(VirtualView, platformView);
+        _tap = CreateTapRecognizer(platformView);
+        platformView.AddGestureRecognizer(_tap);
 
         VirtualView.NavigationRequested += OnNavigationRequested;
 
@@ -109,6 +116,12 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         _flyingOver = false;
         _pinLayer?.Detach();
         _pinLayer = null;
+        if (_tap is { } tap)
+        {
+            platformView.RemoveGestureRecognizer(tap);
+            tap.Dispose();
+            _tap = null;
+        }
         _rendered = false;
         VirtualView.SendMapReady(false);
         platformView.Delegate = null!;
@@ -236,6 +249,58 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     {
         if (PlatformView is EdgeToEdgeMapView map)
             map.HidesScrollEdgeEffect = VirtualView.EdgeToEdge;
+    }
+
+    // ── Toucher de la carte ────────────────────────────────────────────────
+
+    private UITapGestureRecognizer CreateTapRecognizer(MKMapView map)
+    {
+        var tap = new UITapGestureRecognizer(OnTapped)
+        {
+            CancelsTouchesInView = false,
+            // Les gestes de la carte continuent de vivre à côté de celui-ci.
+            ShouldRecognizeSimultaneously = static (_, _) => true,
+            // Un toucher sur un pin, ou sur la position, appartient à sa vue.
+            ShouldReceiveTouch = static (recognizer, touch) => !IsOnAnnotation(touch.View, recognizer.View),
+        };
+        RequireDoubleTapsToFail(map, tap);
+        return tap;
+    }
+
+    private void OnTapped(UITapGestureRecognizer recognizer)
+    {
+        if (recognizer.State != UIGestureRecognizerState.Ended) return;
+        if (((IElementHandler)this).VirtualView is not TMap view) return;
+
+        var map = PlatformView;
+        var coordinate = map.ConvertPoint(recognizer.LocationInView(map), map);
+        view.SendMapTapped(new MapCoordinate(coordinate.Latitude, coordinate.Longitude));
+    }
+
+    private static bool IsOnAnnotation(UIView? touched, UIView? map)
+    {
+        for (var view = touched; view is not null && !ReferenceEquals(view, map); view = view.Superview)
+        {
+            if (view is MKAnnotationView) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Un double toucher zoome la carte : le toucher simple attend
+    /// donc que les doubles touchers de MapKit aient échoué, comme sur Android.</summary>
+    private static void RequireDoubleTapsToFail(UIView view, UITapGestureRecognizer tap)
+    {
+        foreach (var recognizer in view.GestureRecognizers ?? [])
+        {
+            if (recognizer is UITapGestureRecognizer { NumberOfTapsRequired: 2, NumberOfTouchesRequired: 1 } doubleTap
+                && !ReferenceEquals(doubleTap, tap))
+            {
+                tap.RequireGestureRecognizerToFail(doubleTap);
+            }
+        }
+
+        foreach (var child in view.Subviews)
+            RequireDoubleTapsToFail(child, tap);
     }
 }
 #endif

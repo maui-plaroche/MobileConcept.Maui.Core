@@ -15,8 +15,8 @@ namespace MobileConcept.Core.Maps;
 /// Handler Android d'une <see cref="NativeMapView"/> : crée la
 /// <see cref="MapView"/> Google Maps, pilote son cycle de vie (elle vit hors
 /// fragment), attend la carte, applique la région demandée (y compris celle
-/// émise avant que la carte soit prête), signale la zone visible et affiche les
-/// pins. Utilisable tel quel
+/// émise avant que la carte soit prête), signale la zone visible et les
+/// touchers et affiche les pins. Utilisable tel quel
 /// (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app en
 /// dérive seulement pour ajouter ce que la carte ne sait pas faire (calques…),
 /// dans <see cref="OnMapReady"/> et <see cref="OnCameraIdle"/>.
@@ -250,6 +250,9 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         UpdateUserLocation();
         // Puis les pins émis avant que la carte soit prête.
         _pinLayer?.OnMapReady(map);
+
+        map.SetOnMapClickListener(new MapClickListener(HandleMapClick));
+
         OnMapReady(map);
         view.SendMapReady(true);
     }
@@ -328,6 +331,12 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         set.Start();
     }
 
+    private void HandleMapClick(LatLng point)
+    {
+        if (((IElementHandler)this).VirtualView is TMap view)
+            view.SendMapTapped(new MapCoordinate(point.Latitude, point.Longitude));
+    }
+
     /// <summary>Zoom auquel un cercle de rayon donné tient dans une largeur
     /// d'écran typique, à la latitude de la région.</summary>
     private static float EstimateZoom(MapRegion region)
@@ -350,6 +359,11 @@ internal sealed class MapReadyCallback(Action<GoogleMap> onReady) : Java.Lang.Ob
 internal sealed class CameraIdleListener(Action onIdle) : Java.Lang.Object, GoogleMap.IOnCameraIdleListener
 {
     public void OnCameraIdle() => onIdle();
+}
+
+internal sealed class MapClickListener(Action<LatLng> onClick) : Java.Lang.Object, GoogleMap.IOnMapClickListener
+{
+    public void OnMapClick(LatLng point) => onClick(point);
 }
 
 internal sealed class CameraCallback(Action onFinish, Action? onCancel = null)
