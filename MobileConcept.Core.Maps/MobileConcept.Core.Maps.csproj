@@ -16,7 +16,7 @@
         <Version>0.1.0</Version>
         <Authors>Paulin Laroche</Authors>
         <Company>Mobile Concept</Company>
-        <Description>Native map component for .NET MAUI (iOS + Android): a portable NativeMapView control and one base handler per platform (MapKit on iOS, Google Maps on Android) that carry the plumbing: map creation and lifecycle, navigation, visible region, and an iOS map that stays edge to edge under the status bar. App-specific drawing stays in the app.</Description>
+        <Description>Native map component for .NET MAUI (iOS + Android): a portable NativeMapView control and one handler per platform (MapKit on iOS, Google Maps on Android) that carry map creation and lifecycle, navigation with an optional fly-over, visible region, pins (images loaded off the main thread, cached drawings, differential rendering, clustering) and an iOS map that stays edge to edge under the status bar. The app supplies its pins and one drawing class per platform.</Description>
         <PackageTags>maui, dotnet, mobile, android, ios, map, mapkit, google-maps, handler, cross-platform</PackageTags>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <Copyright>© Mobile Concept. All rights reserved.</Copyright>

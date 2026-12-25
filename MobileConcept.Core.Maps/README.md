@@ -1,95 +1,162 @@
 # MobileConcept.Core.Maps
 
 A native map for .NET MAUI (iOS + Android) without `Microsoft.Maui.Controls.Maps`:
-MapKit on iOS, the Google Maps SDK on Android. The package carries the plumbing
-that every map needs and knows nothing about what an app draws on it.
+MapKit on iOS, the Google Maps SDK on Android. The package carries everything a
+map needs except what an app shows on it: it knows no business notion, no colour,
+no font and no image. An app supplies its pins and one drawing class per
+platform; it does not write a handler.
 
 | Piece | Role |
 |---|---|
-| `NativeMapView` | Portable MAUI control: `NavigateTo`, `InitialRegion`, `RegionChanged`, `EdgeToEdge`, `Animations` |
-| `MapKitMapHandler<TMap>` (iOS) | Creates the `MKMapView`, owns its delegate, applies regions, reports the visible area |
-| `GoogleMapHandler<TMap>` (Android) | Creates the `MapView`, drives its lifecycle, waits for the map, applies regions, reports the visible area |
+| `NativeMapView` | Portable MAUI control: navigation, visible region, pins, user location, `EdgeToEdge`, `Animations` |
+| `MapPin` | A pin: a stable id and a position. Apps derive it to carry what their drawing shows |
+| `MapPinRenderer` (one per platform) | Abstract drawing of pins and clusters, implemented by the app |
+| `MapKitMapHandler<TMap>` (iOS) | `MKMapView`, delegate, regions, pins as annotations, native clustering |
+| `GoogleMapHandler<TMap>` (Android) | `MapView`, lifecycle, regions, pins as markers, screen-grid clustering |
 | `EdgeToEdgeMapView` (iOS) | An `MKMapView` that stays edge to edge under the status bar |
 
 Targets .NET 10, so apps on .NET 10 and .NET 11 can both reference it. The Google
 Maps dependency (`Xamarin.GooglePlayServices.Maps`) is the reason this is a
-separate package: an app without a map does not pay for it. The Android app still
-declares its own Google Maps API key in its manifest.
+separate package: an app without a map does not pay for it. It references
+`MobileConcept.Core` (`TaskPool`, `Debouncer`). The Android app still declares
+its own Google Maps API key in its manifest.
 
-## Use it as is
+## Set up
 
 ```csharp
 // MauiProgram.cs
-builder.ConfigureMauiHandlers(handlers =>
-{
-#if IOS
-    handlers.AddHandler<NativeMapView, MapKitMapHandler<NativeMapView>>();
-#elif ANDROID
-    handlers.AddHandler<NativeMapView, GoogleMapHandler<NativeMapView>>();
-#endif
-});
+builder.UseMobileConceptMaps();   // handlers of NativeMapView on both platforms
 ```
 
 ```xml
-<maps:NativeMapView x:Name="Map" EdgeToEdge="True" />
+<maps:NativeMapView x:Name="Map" />
+<!-- xmlns:maps="clr-namespace:MobileConcept.Core.Maps;assembly=MobileConcept.Core.Maps" -->
 ```
 
 ```csharp
 Map.InitialRegion = new MapRegion(46.6, 2.4, 480);          // shown until NavigateTo is called
+Map.ShowsUserLocation = true;                                // only if the permission is already granted
 Map.RegionChanged += (_, bounds) => LoadWhatIsVisible(bounds);
 Map.NavigateTo(48.8566, 2.3522, radiusKm: 5);
 ```
 
-`NavigateTo` may be called before the handler is connected, or on Android before
-the map is ready: the last request is replayed as soon as the map exists.
-`RegionChanged` fires for every move, user gesture or `NavigateTo`.
+`NavigateTo` and `SetPins` may be called before the handler is connected, or on
+Android before the map is ready: the last request of each is replayed as soon as
+the map exists, including after Android recreates the activity. `RegionChanged`
+fires for every move, user gesture or `NavigateTo`. The map never asks for the
+location permission; set `ShowsUserLocation` again after the user grants it.
 
-Camera moves are animated by default. `NavigateTo(…, animated: false)` skips the
-animation for one call; `Animations="False"` on the control skips it for all of
-them. A request replayed at connection is never animated.
+On Android the map comes bare (no compass, toolbar, zoom buttons or my-location
+button): the app brings its own controls.
 
-## Add your own drawing
+## Camera moves
 
-Derive the control for your commands and events, and the handlers for your
-drawing. Colours, images, pins and overlays stay in the app.
+Moves are animated by default. `NavigateTo(…, animated: false)` skips the
+animation for one call; `Animations="False"` on the control skips every
+animation of the map (camera, pin pop-in, location halo). A request replayed at
+connection is never animated.
+
+`NavigationStyle` chooses how an animated move reaches its destination:
+
+| Style | Behaviour |
+|---|---|
+| `Direct` (default) | The native animated move |
+| `FlyOver` | Far destination (more than 0.5° away): the camera pulls back to a frame that holds both ends, then dives on the destination. Near destination: direct move |
+
+With `FlyOver`, set `NavigationRippleColor` to mark the arrival with a ripple at
+the centre of the map; `NavigateTo(…, ripple: false)` skips it for one call (for
+instance when a sheet covers the centre). The area crossed while pulling back is
+not reported by `RegionChanged`. `FlyOver` falls back to `Direct` when the system
+asks for reduced motion.
+
+## Pins
+
+The app describes its pins and how they look; the map does the rest: images
+loaded off the main thread (four at a time), drawings cached by appearance,
+differential rendering, clustering, selection, arrival animation.
 
 ```csharp
-public class StationMap : NativeMapView
-{
-    public event EventHandler<IReadOnlyList<Station>>? PinsRequested;
-    public void SetPins(IReadOnlyList<Station> pins) => PinsRequested?.Invoke(this, pins);
-}
+// Shared code: what a pin carries. A record: same id + same content = same pin.
+public sealed record StationPin(int StationId, double Latitude, double Longitude, string Brand, string? Price)
+    : MapPin(StationId.ToString(), Latitude, Longitude);
 ```
 
 ```csharp
-// iOS
-public class StationMapHandler : MapKitMapHandler<StationMap>
+Map.PinRenderer = new StationPinRenderer();                  // one class per platform, same name
+Map.SetPins(stations.Select(s => (MapPin)new StationPin(s.Id, s.Lat, s.Lon, s.Brand, s.Price)
 {
-    protected override EdgeToEdgeMapView CreateMapView() => new() { ShowsUserLocation = true };
+    Title = s.Name,              // read by assistive technologies
+    IsHighlighted = s.IsBest,    // drawn above the others
+}).ToList());
+Map.PinSelected += (_, pin) => ShowStation(((StationPin)pin).StationId);
+```
 
-    // MapKit has a single delegate: derive MapKitMapDelegate to keep RegionChanged.
-    protected override MKMapViewDelegate CreateMapDelegate() => new StationDelegate(this);
+`SetPins` replaces the displayed set. A pin equal to the one already on the map
+stays in place; a pin whose content changed (same id, new price) is redrawn. The
+map shows no callout: the app presents what it wants on `PinSelected`.
+`PinsRendered` fires once the requested pins are on the native map.
 
-    protected override void ConnectHandler(MKMapView platformView)
+```csharp
+// Platforms/iOS — the Android class has the same shape with Bitmap and a density-aware context
+public sealed class StationPinRenderer : MapPinRenderer
+{
+    public override IEnumerable<string> GetImageKeys(MapPin pin) => [((StationPin)pin).Brand];
+    public override UIImage? LoadImage(string key) => UIImage.FromBundle(key);        // off the main thread
+
+    public override string? GetVisualKey(MapPin pin) =>                                // one drawing per appearance
+        pin is StationPin s ? $"{s.Brand}|{s.Price}|{s.IsHighlighted}" : null;
+
+    public override MapPinVisual DrawPin(MapPin pin, MapPinDrawContext context)
     {
-        base.ConnectHandler(platformView);
-        VirtualView.PinsRequested += OnPinsRequested;
+        var logo = context.GetImage(((StationPin)pin).Brand);
+        UIImage image = /* compose logo + price */;
+        return new MapPinVisual(image, AnchorX: 0.5, AnchorY: 1.0);                    // tip on the coordinate
     }
+
+    public override bool SupportsClustering => true;
+    public override MapPinVisual DrawCluster(string label, MapPinDrawContext context) => /* circle + label */;
+}
+```
+
+| Member | Role |
+|---|---|
+| `GetImageKeys` / `LoadImage` | Images a drawing needs; each key is loaded once, off the main thread |
+| `GetVisualKey` | Cache key of a drawing; `null` draws every time. The cache is cleared above `MaxCachedVisuals` (600) |
+| `DrawPin` | The image and its anchor, as fractions of the image |
+| `SupportsClustering`, `DrawCluster`, `GetClusterLabel` | Clusters; the default label is the count, `99+` above 99. `ClusterPins="False"` on the control turns clustering off |
+| `ClusterCellSize` (Android) | Grid cell in dp: two pins in the same cell form a cluster. Tapping a cluster zooms in |
+| `OnPinAppeared` (iOS) | Arrival animation of a pin view; default is a staggered pop-in (`MapPinAnimations.PopIn`) |
+
+On Android, `MapPinDrawContext` also gives the screen `Density` and
+`GetTypeface(alias)` for a font registered with `ConfigureFonts`.
+
+`UserLocationPulseColor` adds an animated halo around the user's position.
+
+Keep the renderer alive as long as the map is used: it owns the image and drawing
+caches.
+
+## Beyond pins: derive the handler
+
+An app that needs more than the control offers (overlays, its own delegate
+callbacks) derives the handler and registers it for its own control instead of
+calling `UseMobileConceptMaps`.
+
+```csharp
+// iOS
+public class MyMapHandler : MapKitMapHandler<MyMap>
+{
+    // MapKit has a single delegate: derive MapKitMapDelegate and call the base
+    // of every method it implements, so regions and pins keep working.
+    protected override MKMapViewDelegate CreateMapDelegate() => new MyDelegate(this);
 }
 ```
 
 ```csharp
 // Android
-public class StationMapHandler : GoogleMapHandler<StationMap>
+public class MyMapHandler : GoogleMapHandler<MyMap>
 {
-    protected override void OnMapReady(GoogleMap map)
-    {
-        map.UiSettings.CompassEnabled = false;
-        TryEnableMyLocation();                    // only if the permission is already granted
-        map.SetOnMarkerClickListener(/* … */);
-    }
-
-    protected override void OnCameraIdle(GoogleMap map) { /* re-cluster, … */ }
+    protected override void OnMapReady(GoogleMap map) { /* overlays, … */ }
+    protected override void OnCameraIdle(GoogleMap map) { /* … */ }
 }
 ```
 
@@ -154,6 +221,5 @@ public override void LayoutSubviews()
 
 ## Not in the package yet
 
-Pins (image preparation off the main thread, cache, differential rendering,
-clustering), tile overlays, `MapTapped` and `MapReady`: each arrives with the
-first app that uses it.
+Tile overlays, `MapTapped` and `MapReady`: each arrives with the first app that
+uses it.
