@@ -1,19 +1,27 @@
 #if ANDROID
+using Android.Animation;
 using Android.Gms.Maps;
 using Android.Gms.Maps.Model;
+using Android.Graphics.Drawables;
+using Android.Views.Animations;
+using Android.Widget;
 using Microsoft.Maui.Handlers;
+using Microsoft.Maui.Platform;
+using AView = Android.Views.View;
 
 namespace MobileConcept.Core.Maps;
 
 /// <summary>
-/// Handler Android de base d'une <see cref="NativeMapView"/> : crée la
+/// Handler Android d'une <see cref="NativeMapView"/> : crée la
 /// <see cref="MapView"/> Google Maps, pilote son cycle de vie (elle vit hors
 /// fragment), attend la carte, applique la région demandée (y compris celle
-/// émise avant que la carte soit prête) et signale la zone visible. Une app en
-/// dérive pour son propre contrôle et ajoute son dessin (marqueurs, calques)
+/// émise avant que la carte soit prête), signale la zone visible et affiche les
+/// pins. Utilisable tel quel
+/// (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app en
+/// dérive seulement pour ajouter ce que la carte ne sait pas faire (calques…),
 /// dans <see cref="OnMapReady"/> et <see cref="OnCameraIdle"/>.
 /// </summary>
-/// <typeparam name="TMap">Le contrôle MAUI de l'app.</typeparam>
+/// <typeparam name="TMap">Le contrôle MAUI.</typeparam>
 public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     where TMap : NativeMapView
 {
@@ -27,9 +35,13 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     /// <summary>Correspondance des propriétés du contrôle ; à chaîner par une
     /// sous-classe qui en ajoute.</summary>
     public static readonly IPropertyMapper<TMap, GoogleMapHandler<TMap>> MapMapper =
-        new PropertyMapper<TMap, GoogleMapHandler<TMap>>(ViewMapper);
+        new PropertyMapper<TMap, GoogleMapHandler<TMap>>(ViewMapper)
+        {
+            [nameof(NativeMapView.ShowsUserLocation)] = static (handler, _) => handler.UpdateUserLocation(),
+        };
 
     private bool _connected;
+    private GoogleMapPinLayer? _pinLayer;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public GoogleMapHandler() : base(MapMapper) { }
@@ -62,6 +74,8 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     {
         base.ConnectHandler(platformView);
         _connected = true;
+        _pinLayer = new GoogleMapPinLayer(VirtualView, platformView, MauiContext!);
+        _pinLayer.Attach();
         VirtualView.NavigationRequested += OnNavigationRequested;
         platformView.GetMapAsync(new MapReadyCallback(HandleMapReady));
     }
@@ -71,6 +85,8 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     {
         _connected = false;
         VirtualView.NavigationRequested -= OnNavigationRequested;
+        _pinLayer?.Detach();
+        _pinLayer = null;
         Map = null;
         platformView.OnPause();
         platformView.OnStop();
@@ -78,8 +94,20 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         base.DisconnectHandler(platformView);
     }
 
-    /// <summary>La carte est prête et cadrée sur la région demandée : moment de
-    /// régler son interface, poser ses écouteurs et rejouer l'état de l'app.</summary>
+    /// <summary>Règle l'interface de la carte dès qu'elle est prête. Par défaut
+    /// une carte nue : ni boussole, ni barre d'outils, ni boutons de zoom, ni
+    /// bouton de position ; à l'app de poser ses propres commandes.</summary>
+    protected virtual void ConfigureMap(GoogleMap map)
+    {
+        map.UiSettings.CompassEnabled = false;
+        map.UiSettings.MapToolbarEnabled = false;
+        map.UiSettings.ZoomControlsEnabled = false;
+        map.UiSettings.MyLocationButtonEnabled = false;
+    }
+
+    /// <summary>La carte est prête, cadrée sur la région demandée, et ses pins
+    /// en attente sont en cours de pose : moment d'ajouter ce qui est propre à
+    /// l'app.</summary>
     protected virtual void OnMapReady(GoogleMap map) { }
 
     /// <summary>La caméra vient de se stabiliser ; la zone visible a déjà été
@@ -93,20 +121,7 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     {
         if (Map is not { } map) return;
 
-        var dLat = region.RadiusKm / KmPerDegree;
-        var dLon = region.RadiusKm / (KmPerDegree * Math.Max(0.2, Math.Cos(region.Latitude * Math.PI / 180)));
-        var bounds = new LatLngBounds(
-            new LatLng(region.Latitude - dLat, region.Longitude - dLon),
-            new LatLng(region.Latitude + dLat, region.Longitude + dLon));
-
-        var width = PlatformView.Width;
-        var height = PlatformView.Height;
-        // NewLatLngBounds sans dimensions lève une exception avant la première
-        // mise en page : variante (largeur, hauteur), sinon centre + zoom estimé.
-        var update = width > 0 && height > 0
-            ? CameraUpdateFactory.NewLatLngBounds(bounds, width, height, 0)
-            : CameraUpdateFactory.NewLatLngZoom(new LatLng(region.Latitude, region.Longitude), EstimateZoom(region));
-
+        var update = CreateRegionUpdate(region);
         if (animated) map.AnimateCamera(update);
         else map.MoveCamera(update);
     }
@@ -132,18 +147,38 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         }
     }
 
+    private void UpdateUserLocation()
+    {
+        if (Map is not { } map) return;   // rejoué quand la carte est prête
+
+        if (VirtualView.ShowsUserLocation)
+        {
+            TryEnableMyLocation();
+        }
+        else
+        {
+            try { map.MyLocationEnabled = false; }
+            catch { /* sans permission, la position n'était de toute façon pas affichée */ }
+        }
+        _pinLayer?.UpdateUserLocation();
+    }
+
     private void HandleMapReady(GoogleMap map)
     {
         // Carte arrivée après la déconnexion du handler : plus personne à servir.
         if (!_connected || ((IElementHandler)this).VirtualView is not TMap view) return;
 
         Map = map;
+        ConfigureMap(map);
         map.SetOnCameraIdleListener(new CameraIdleListener(HandleCameraIdle));
 
         // Rejoue la navigation émise avant que la carte soit prête, sinon la région initiale.
         if ((view.PendingRegion ?? view.InitialRegion) is { } region)
             ApplyRegion(region, animated: false);
 
+        UpdateUserLocation();
+        // Puis les pins émis avant que la carte soit prête.
+        _pinLayer?.OnMapReady(map);
         OnMapReady(map);
     }
 
@@ -156,11 +191,34 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
             visible.Southwest.Latitude, visible.Northeast.Latitude,
             visible.Southwest.Longitude, visible.Northeast.Longitude));
 
+        _pinLayer?.OnCameraIdle(map);
         OnCameraIdle(map);
     }
 
     private void OnNavigationRequested(object? sender, MapNavigationRequest request) =>
-        MainThread.BeginInvokeOnMainThread(() => ApplyRegion(request.Region, request.Animated));
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            // Demande arrivée après la déconnexion : plus de carte à déplacer.
+            if (!_connected) return;
+            ApplyRegion(request.Region, request.Animated);
+        });
+
+    private CameraUpdate CreateRegionUpdate(MapRegion region)
+    {
+        var dLat = region.RadiusKm / KmPerDegree;
+        var dLon = region.RadiusKm / (KmPerDegree * Math.Max(0.2, Math.Cos(region.Latitude * Math.PI / 180)));
+        var bounds = new LatLngBounds(
+            new LatLng(region.Latitude - dLat, region.Longitude - dLon),
+            new LatLng(region.Latitude + dLat, region.Longitude + dLon));
+
+        var width = PlatformView.Width;
+        var height = PlatformView.Height;
+        // NewLatLngBounds sans dimensions lève une exception avant la première
+        // mise en page : variante (largeur, hauteur), sinon centre + zoom estimé.
+        return width > 0 && height > 0
+            ? CameraUpdateFactory.NewLatLngBounds(bounds, width, height, 0)
+            : CameraUpdateFactory.NewLatLngZoom(new LatLng(region.Latitude, region.Longitude), EstimateZoom(region));
+    }
 
     /// <summary>Zoom auquel un cercle de rayon donné tient dans une largeur
     /// d'écran typique, à la latitude de la région.</summary>

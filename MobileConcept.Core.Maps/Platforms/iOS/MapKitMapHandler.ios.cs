@@ -1,15 +1,19 @@
 #if IOS
+using CoreGraphics;
 using CoreLocation;
 using MapKit;
 using Microsoft.Maui.Handlers;
+using Microsoft.Maui.Platform;
+using UIKit;
 
 namespace MobileConcept.Core.Maps;
 
 /// <summary>
-/// Handler iOS de base d'une <see cref="NativeMapView"/> : crée la carte MapKit,
-/// lui pose son délégué, applique la région demandée (y compris celle émise
-/// avant la connexion) et signale la zone visible. Une app en dérive pour son
-/// propre contrôle et ajoute son dessin (annotations, calques) :
+/// Handler iOS d'une <see cref="NativeMapView"/> : crée la carte MapKit, lui
+/// pose son délégué, applique la région demandée (y compris celle émise avant
+/// la connexion), signale la zone visible et affiche les pins. Utilisable tel
+/// quel (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app
+/// en dérive seulement pour ajouter ce que la carte ne sait pas faire :
 /// <code>
 /// public class MyMapHandler : MapKitMapHandler&lt;MyMap&gt;
 /// {
@@ -17,8 +21,8 @@ namespace MobileConcept.Core.Maps;
 /// }
 /// </code>
 /// </summary>
-/// <typeparam name="TMap">Le contrôle MAUI de l'app.</typeparam>
-public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>
+/// <typeparam name="TMap">Le contrôle MAUI.</typeparam>
+public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHost
     where TMap : NativeMapView
 {
     /// <summary>Correspondance des propriétés du contrôle ; à chaîner par une
@@ -27,9 +31,12 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>
         new PropertyMapper<TMap, MapKitMapHandler<TMap>>(ViewMapper)
         {
             [nameof(NativeMapView.EdgeToEdge)] = static (handler, _) => handler.UpdateEdgeToEdge(),
+            [nameof(NativeMapView.ShowsUserLocation)] = static (handler, view) =>
+                handler.PlatformView.ShowsUserLocation = view.ShowsUserLocation,
         };
 
     private MKMapViewDelegate? _delegate;
+    private MapKitPinLayer? _pinLayer;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public MapKitMapHandler() : base(MapMapper) { }
@@ -38,9 +45,11 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>
     /// <see cref="MapMapper"/>).</summary>
     protected MapKitMapHandler(IPropertyMapper mapper) : base(mapper) { }
 
-    /// <summary>Crée la carte native. À redéfinir pour la régler (position de
-    /// l'utilisateur, boussole…).</summary>
-    protected virtual EdgeToEdgeMapView CreateMapView() => new();
+    MapKitPinLayer? IMapKitMapHost.PinLayer => _pinLayer;
+
+    /// <summary>Crée la carte native, sans boussole. À redéfinir pour la régler
+    /// autrement.</summary>
+    protected virtual EdgeToEdgeMapView CreateMapView() => new() { ShowsCompass = false };
 
     /// <summary>Crée le délégué de la carte. À redéfinir pour fournir une
     /// sous-classe de <see cref="MapKitMapDelegate"/>.</summary>
@@ -56,18 +65,24 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>
 
         _delegate = CreateMapDelegate();
         platformView.Delegate = _delegate;
+        _pinLayer = new MapKitPinLayer(VirtualView, platformView);
 
         VirtualView.NavigationRequested += OnNavigationRequested;
 
         // Rejoue la navigation émise avant la connexion, sinon la région initiale.
         if ((VirtualView.PendingRegion ?? VirtualView.InitialRegion) is { } region)
             ApplyRegion(region, animated: false);
+
+        // Puis les pins émis avant la connexion.
+        _pinLayer.Attach();
     }
 
     /// <inheritdoc />
     protected override void DisconnectHandler(MKMapView platformView)
     {
         VirtualView.NavigationRequested -= OnNavigationRequested;
+        _pinLayer?.Detach();
+        _pinLayer = null;
         platformView.Delegate = null!;
         _delegate?.Dispose();
         _delegate = null;

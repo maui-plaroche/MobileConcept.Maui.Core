@@ -3,11 +3,20 @@ using MapKit;
 
 namespace MobileConcept.Core.Maps;
 
+/// <summary>Ce que le délégué attend du handler qui l'a créé.</summary>
+internal interface IMapKitMapHost
+{
+    /// <summary>Pins de la carte ; null quand le handler est déconnecté.</summary>
+    MapKitPinLayer? PinLayer { get; }
+}
+
 /// <summary>
-/// Délégué MapKit de base : signale la zone visible à la carte MAUI. Une carte
-/// MapKit n'a qu'un délégué ; une app qui a besoin d'autres rappels (vues
-/// d'annotation, rendu de calques…) dérive donc de cette classe et la fournit
-/// par <see cref="MapKitMapHandler{TMap}.CreateMapDelegate"/>.
+/// Délégué MapKit de base : signale la zone visible à la carte MAUI et sert les
+/// pins (vues, animations d'arrivée, sélection). Une carte MapKit n'a qu'un
+/// délégué ; une app qui a besoin d'autres rappels (rendu de calques…) dérive
+/// donc de cette classe et la fournit par
+/// <see cref="MapKitMapHandler{TMap}.CreateMapDelegate"/>. Une sous-classe qui
+/// redéfinit une méthode ci-dessous doit appeler la base.
 /// </summary>
 public class MapKitMapDelegate : MKMapViewDelegate
 {
@@ -23,17 +32,37 @@ public class MapKitMapDelegate : MKMapViewDelegate
     /// <summary>La carte MAUI du handler, ou null s'il est déconnecté.</summary>
     protected NativeMapView? VirtualView => _handler.VirtualView as NativeMapView;
 
+    private IMapKitMapHost? Host => _handler as IMapKitMapHost;
+
     /// <summary>Tout changement de région, geste ou déplacement programmé, est
-    /// signalé : c'est à l'app de filtrer les doublons si elle en a besoin.
-    /// Une sous-classe qui redéfinit cette méthode doit appeler la base.</summary>
+    /// signalé : c'est à l'app de filtrer les doublons si elle en a besoin.</summary>
     public override void RegionChanged(MKMapView mapView, bool animated)
     {
+        VirtualView?.SendRegionChanged(BoundsOf(mapView));
+    }
+
+    /// <summary>Zone visible de la carte, en degrés.</summary>
+    internal static MapBounds BoundsOf(MKMapView mapView)
+    {
         var r = mapView.Region;
-        VirtualView?.SendRegionChanged(new MapBounds(
+        return new MapBounds(
             r.Center.Latitude - r.Span.LatitudeDelta / 2,
             r.Center.Latitude + r.Span.LatitudeDelta / 2,
             r.Center.Longitude - r.Span.LongitudeDelta / 2,
-            r.Center.Longitude + r.Span.LongitudeDelta / 2));
+            r.Center.Longitude + r.Span.LongitudeDelta / 2);
     }
+
+    /// <summary>Vue d'un pin ; null (vue par défaut de MapKit) pour toute autre
+    /// annotation.</summary>
+    public override MKAnnotationView GetViewForAnnotation(MKMapView mapView, IMKAnnotation annotation) =>
+        Host?.PinLayer?.GetView(mapView, annotation)!;
+
+    /// <summary>Animations d'arrivée des pins et halo de la position.</summary>
+    public override void DidAddAnnotationViews(MKMapView mapView, MKAnnotationView[] views) =>
+        Host?.PinLayer?.OnViewsAdded(views);
+
+    /// <summary>Pin touché : signalé à la carte MAUI.</summary>
+    public override void DidSelectAnnotationView(MKMapView mapView, MKAnnotationView view) =>
+        Host?.PinLayer?.OnViewSelected(mapView, view);
 }
 #endif

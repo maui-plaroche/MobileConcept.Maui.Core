@@ -52,6 +52,11 @@
         <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     </ItemGroup>
 
+    <!-- TaskPool (chargement borné des images de pins) et Debouncer. -->
+    <ItemGroup>
+        <ProjectReference Include="..\MobileConcept.Core\MobileConcept.Core.csproj" />
+    </ItemGroup>
+
     <!-- SDK Google Maps natif : Android seulement (iOS utilise MapKit, fourni par le système). -->
     <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
         <PackageReference Include="Xamarin.GooglePlayServices.Maps" Version="119.2.0.4" />
