@@ -3,16 +3,17 @@
 A native map for .NET MAUI (iOS + Android) without `Microsoft.Maui.Controls.Maps`:
 MapKit on iOS, the Google Maps SDK on Android. The package carries everything a
 map needs except what an app shows on it: it knows no business notion, no colour,
-no font and no image. An app supplies its pins and one drawing class per
-platform; it does not write a handler.
+no font and no image. An app supplies its pins, one drawing class per platform
+and, if it has one, its tile layer; it does not write a handler.
 
 | Piece | Role |
 |---|---|
-| `NativeMapView` | Portable MAUI control: navigation, visible region, pins, user location, `EdgeToEdge`, `Animations` |
+| `NativeMapView` | Portable MAUI control: navigation, visible region, pins, tile layer, taps, user location, `EdgeToEdge`, `Animations` |
 | `MapPin` | A pin: a stable id and a position. Apps derive it to carry what their drawing shows |
 | `MapPinRenderer` (one per platform) | Abstract drawing of pins and clusters, implemented by the app |
-| `MapKitMapHandler<TMap>` (iOS) | `MKMapView`, delegate, regions, pins as annotations, native clustering |
-| `GoogleMapHandler<TMap>` (Android) | `MapView`, lifecycle, regions, pins as markers, screen-grid clustering |
+| `MapTileLayer` | Tiles drawn over the base map: a URL template, or a class the app derives to produce its own tiles |
+| `MapKitMapHandler<TMap>` (iOS) | `MKMapView`, delegate, regions, pins as annotations, native clustering, tile overlay |
+| `GoogleMapHandler<TMap>` (Android) | `MapView`, lifecycle, regions, pins as markers, screen-grid clustering, tile overlay |
 | `EdgeToEdgeMapView` (iOS) | An `MKMapView` that stays edge to edge under the status bar |
 
 Targets .NET 10, so apps on .NET 10 and .NET 11 can both reference it. The Google
@@ -37,6 +38,8 @@ builder.UseMobileConceptMaps();   // handlers of NativeMapView on both platforms
 Map.InitialRegion = new MapRegion(46.6, 2.4, 480);          // shown until NavigateTo is called
 Map.ShowsUserLocation = true;                                // only if the permission is already granted
 Map.RegionChanged += (_, bounds) => LoadWhatIsVisible(bounds);
+Map.MapReady += (_, _) => HideSplash();                      // the native map can be shown
+Map.MapTapped += (_, point) => Inspect(point.Latitude, point.Longitude);
 Map.NavigateTo(48.8566, 2.3522, radiusKm: 5);
 ```
 
@@ -48,6 +51,14 @@ location permission; set `ShowsUserLocation` again after the user grants it.
 
 On Android the map comes bare (no compass, toolbar, zoom buttons or my-location
 button): the app brings its own controls.
+
+| Event | Raised when |
+|---|---|
+| `MapReady` | The native map can be shown: after its first render on iOS, as soon as Google Maps delivers the map on Android. Once per native map, so again after Android recreates the activity. A late subscriber reads `IsMapReady` |
+| `RegionChanged` | The visible area changed, by a gesture or by `NavigateTo` |
+| `MapTapped` | The user tapped the map, away from a pin and from their own position. A double tap (zoom) raises nothing, so the event comes once the double-tap delay has passed |
+| `PinSelected`, `PinsRendered` | See [Pins](#pins) |
+| `TilesLoaded` | See [Tile layer](#tile-layer) |
 
 ## Camera moves
 
@@ -135,18 +146,88 @@ On Android, `MapPinDrawContext` also gives the screen `Density` and
 Keep the renderer alive as long as the map is used: it owns the image and drawing
 caches.
 
-## Beyond pins: derive the handler
+## Tile layer
 
-An app that needs more than the control offers (overlays, its own delegate
-callbacks) derives the handler and registers it for its own control instead of
-calling `UseMobileConceptMaps`.
+A tile layer draws square images over the base map and under the pins, in the
+XYZ scheme used by OpenStreetMap (zoom, column, row).
+
+```csharp
+Map.TileLayer = new MapTileLayer("https://example.com/tiles/{z}/{x}/{y}.png")
+{
+    // Read for every tile, off the main thread: a renewed token is picked up
+    // without setting the layer again.
+    RequestHeaders = () => new Dictionary<string, string>
+    {
+        ["Authorization"] = $"Bearer {session.AccessToken}",
+    },
+    Opacity = 0.8,
+};
+```
+
+A layer does not change once set. To show other tiles (another address, another
+year), assign a new `MapTileLayer`; `null` removes the layer. Setting the layer
+before the handler is connected, or on Android before the map is ready, is fine:
+it is applied as soon as the map exists.
+
+| Member | Role |
+|---|---|
+| `UrlTemplate` | Address of a tile; `{z}`, `{x}` and `{y}` are replaced wherever they appear |
+| `RequestHeaders` | Headers added to every download; `null` for none |
+| `TileSize` | Side of a tile in pixels, 256 by default |
+| `Opacity` | 0 to 1; 1 by default |
+| `LoadTileAsync` | Override it to produce tiles yourself (local cache, drawing): return the image bytes (PNG, JPEG), or `null` where there is no tile |
+
+A tile that fails (network error, non-success status, empty body, exception in
+`LoadTileAsync`) is simply not drawn; the map stays usable.
+
+`LoadTileAsync` runs off the main thread, several tiles at a time. On Android it
+runs on the loading threads of Google Maps, a few at a time: a slow tile source
+delays the tiles that follow.
+
+```csharp
+public sealed class CachedTiles(ITileStore store) : MapTileLayer
+{
+    public override Task<byte[]?> LoadTileAsync(int x, int y, int zoom, CancellationToken cancellationToken) =>
+        store.ReadAsync(zoom, x, y, cancellationToken);   // cancelled when the layer leaves the map
+}
+```
+
+### Knowing when the tiles are there
+
+`TilesLoaded` tells the app that the tiles it is waiting for are on screen,
+typically to hide a loading indicator. It is raised:
+
+- after a new `TileLayer` is set, once none of its tiles is still loading;
+- after `WatchTileLoading()`, once the map has arrived and no tile is loading,
+  and at the latest three seconds after the arrival.
+
+```csharp
+ShowLoader();
+Map.WatchTileLoading();                 // just before the move
+Map.NavigateTo(latitude, longitude, radiusKm: 6);
+Map.TilesLoaded += (_, _) => HideLoader();
+```
+
+`WatchTileLoading` always gets its answer: if the map does not move after all,
+`TilesLoaded` comes three seconds later; without a tile layer it simply follows
+the arrival. A failed tile counts as loaded. A new layer that is asked for no
+tile at all (a map that is not on screen) gets its `TilesLoaded` after three
+seconds. Removing the layer raises nothing.
+
+## Beyond the control: derive the handler
+
+An app that needs more than the control offers (shapes, its own overlays, its
+own delegate callbacks) derives the handler and registers it for its own control
+instead of calling `UseMobileConceptMaps`.
 
 ```csharp
 // iOS
 public class MyMapHandler : MapKitMapHandler<MyMap>
 {
     // MapKit has a single delegate: derive MapKitMapDelegate and call the base
-    // of every method it implements, so regions and pins keep working.
+    // of every method it implements, so regions, pins, tiles and MapReady keep
+    // working. For OverlayRenderer, handle your own overlays and call the base
+    // for the others.
     protected override MKMapViewDelegate CreateMapDelegate() => new MyDelegate(this);
 }
 ```
@@ -219,7 +300,7 @@ public override void LayoutSubviews()
   number of views it found, which makes that case easy to detect.
 - Does nothing before iOS 26, or when there is no effect to hide.
 
-## Not in the package yet
+## Not in the package
 
-Tile overlays, `MapTapped` and `MapReady`: each arrives with the first app that
-uses it.
+Shapes (polylines, polygons, circles), callouts and map styling: derive the
+handler for those. Several tile layers at once: the control carries one.
