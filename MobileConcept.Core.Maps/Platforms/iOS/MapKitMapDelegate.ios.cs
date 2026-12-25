@@ -12,11 +12,15 @@ internal interface IMapKitMapHost
     /// <summary>false pendant le recul d'un survol : la zone intermédiaire ne
     /// doit pas être signalée.</summary>
     bool ShouldReportRegion();
+
+    /// <summary>La carte vient de terminer un rendu.</summary>
+    void OnMapRendered();
 }
 
 /// <summary>
-/// Délégué MapKit de base : signale la zone visible à la carte MAUI et sert les
-/// pins (vues, animations d'arrivée, sélection). Une carte MapKit n'a qu'un
+/// Délégué MapKit de base : signale la zone visible à la carte MAUI, sert les
+/// pins (vues, animations d'arrivée, sélection) et
+/// signale la carte prête. Une carte MapKit n'a qu'un
 /// délégué ; une app qui a besoin d'autres rappels (rendu de calques…) dérive
 /// donc de cette classe et la fournit par
 /// <see cref="MapKitMapHandler{TMap}.CreateMapDelegate"/>. Une sous-classe qui
@@ -69,5 +73,10 @@ public class MapKitMapDelegate : MKMapViewDelegate
     /// <summary>Pin touché : signalé à la carte MAUI.</summary>
     public override void DidSelectAnnotationView(MKMapView mapView, MKAnnotationView view) =>
         Host?.PinLayer?.OnViewSelected(mapView, view);
+
+    /// <summary>Fin d'un rendu de la carte : le premier la déclare prête
+    /// (<see cref="NativeMapView.MapReady"/>).</summary>
+    public override void DidFinishRenderingMap(MKMapView mapView, bool fullyRendered) =>
+        Host?.OnMapRendered();
 }
 #endif

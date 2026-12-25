@@ -97,6 +97,7 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         VirtualView.NavigationRequested -= OnNavigationRequested;
         _pinLayer?.Detach();
         _pinLayer = null;
+        VirtualView.SendMapReady(false);
         Map = null;
         platformView.OnPause();
         platformView.OnStop();
@@ -250,6 +251,7 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         // Puis les pins émis avant que la carte soit prête.
         _pinLayer?.OnMapReady(map);
         OnMapReady(map);
+        view.SendMapReady(true);
     }
 
     private void HandleCameraIdle()

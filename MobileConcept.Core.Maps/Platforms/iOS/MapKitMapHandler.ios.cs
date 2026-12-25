@@ -46,6 +46,7 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     private int _navigation;
     private bool _flyingOver;
     private bool _regionSkipped;
+    private bool _rendered;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public MapKitMapHandler() : base(MapMapper) { }
@@ -61,6 +62,13 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         if (!_flyingOver) return true;
         _regionSkipped = true;
         return false;
+    }
+
+    void IMapKitMapHost.OnMapRendered()
+    {
+        if (_rendered || ((IElementHandler)this).VirtualView is not TMap view) return;
+        _rendered = true;
+        view.SendMapReady(true);
     }
 
     /// <summary>Crée la carte native, sans boussole. À redéfinir pour la régler
@@ -101,6 +109,8 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         _flyingOver = false;
         _pinLayer?.Detach();
         _pinLayer = null;
+        _rendered = false;
+        VirtualView.SendMapReady(false);
         platformView.Delegate = null!;
         _delegate?.Dispose();
         _delegate = null;

@@ -174,4 +174,25 @@ public class NativeMapView : View
     /// <summary>Réservé aux handlers : signale la nouvelle zone visible.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void SendRegionChanged(MapBounds bounds) => RegionChanged?.Invoke(this, bounds);
+
+    /// <summary>true tant qu'une carte native est prête, voir <see cref="MapReady"/>.</summary>
+    public bool IsMapReady { get; private set; }
+
+    /// <summary>
+    /// La carte native est prête à être montrée : sur iOS après son premier
+    /// rendu, sur Android dès que Google Maps a livré la carte. Levé une fois
+    /// par carte native, donc de nouveau si Android recrée l'activité. Un
+    /// abonné arrivé après coup lit <see cref="IsMapReady"/>.
+    /// </summary>
+    public event EventHandler? MapReady;
+
+    /// <summary>Réservé aux handlers : signale que la carte native est prête
+    /// (true), ou qu'elle vient d'être libérée (false).</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void SendMapReady(bool ready)
+    {
+        if (IsMapReady == ready) return;
+        IsMapReady = ready;
+        if (ready) MapReady?.Invoke(this, EventArgs.Empty);
+    }
 }
