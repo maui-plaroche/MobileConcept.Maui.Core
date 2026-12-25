@@ -7,11 +7,11 @@ Essential core library for .NET MAUI applications. Provides utilities, base clas
 | Package | Version | Purpose | Documentation |
 |---|---|---|---|
 | `MobileConcept.Core` | 1.0.6 | MVVM base classes, lifecycle, navigation, bootstrapper, tasks, image helpers (this page) | this README |
-| `MobileConcept.Core.FCMPushNotifications` | 1.0.0 | Native Firebase Cloud Messaging push for iOS and Android | [README](MobileConcept.Core.FCMPushNotifications/README.md) |
-| `MobileConcept.Core.Maps` | 0.1.0 | Native map without `Microsoft.Maui.Controls.Maps` (MapKit on iOS, Google Maps on Android): fly-over navigation, pins drawn by the app with clustering, tile layer, map taps, iOS edge-to-edge map | [README](MobileConcept.Core.Maps/README.md) |
-| `MobileConcept.Core.Toolkit` | 1.0.0 | UI building blocks for .NET MAUI 11: `NativePopup` shows any MAUI view in a native modal window | [README](MobileConcept.Core.Toolkit/README.md) |
-| `MobileConcept.Core.GameEngine` | 0.1.0 | 2.5D game engine core on SkiaSharp (scene contract, projection, sprites, particles, texture cache) | [README (French)](MobileConcept.Core.GameEngine/README.md) |
-| `MobileConcept.Core.GameEngine.Maui` | 0.1.0 | MAUI host for the engine: display-synced loop up to 120 Hz, GPU rendering (Metal on iOS, OpenGL or Vulkan on Android), native overlays | [README (French)](MobileConcept.Core.GameEngine.Maui/README.md) |
+| `MobileConcept.Core.FCMPushNotifications` | 1.0.0 | Native Firebase Cloud Messaging push for iOS and Android | [README](https://github.com/maui-plaroche/MobileConcept.Maui.Core/blob/develop/MobileConcept.Core.FCMPushNotifications/README.md) |
+| `MobileConcept.Core.Maps` | 0.1.0 | Native map without `Microsoft.Maui.Controls.Maps` (MapKit on iOS, Google Maps on Android): fly-over navigation, pins drawn by the app with clustering, tile layer, map taps, iOS edge-to-edge map | [README](https://github.com/maui-plaroche/MobileConcept.Maui.Core/blob/develop/MobileConcept.Core.Maps/README.md) |
+| `MobileConcept.Core.Toolkit` | 1.0.0 | UI building blocks for .NET MAUI 11: `NativePopup` shows any MAUI view in a native modal window | [README](https://github.com/maui-plaroche/MobileConcept.Maui.Core/blob/develop/MobileConcept.Core.Toolkit/README.md) |
+| `MobileConcept.Core.GameEngine` | 0.1.0 | 2.5D game engine core on SkiaSharp (scene contract, projection, sprites, particles, texture cache) | [README (French)](https://github.com/maui-plaroche/MobileConcept.Maui.Core/blob/develop/MobileConcept.Core.GameEngine/README.md) |
+| `MobileConcept.Core.GameEngine.Maui` | 0.1.0 | MAUI host for the engine: display-synced loop up to 120 Hz, GPU rendering (Metal on iOS, OpenGL or Vulkan on Android), native overlays | [README (French)](https://github.com/maui-plaroche/MobileConcept.Maui.Core/blob/develop/MobileConcept.Core.GameEngine.Maui/README.md) |
 
 ## Installation
 ```bash
@@ -21,19 +21,22 @@ Or via NuGet Package Manager:
 ```powershell
 Install-Package MobileConcept.Core
 ```
+The samples below use `[ObservableProperty]` and `[RelayCommand]`. Add `CommunityToolkit.Mvvm` to your app as well: a dependency brings the library, not its source generators.
+```bash
+dotnet add package CommunityToolkit.Mvvm
+```
 ## Features
 
 - **ViewModel Lifecycle Management** - Automatic handling of page appearing/disappearing events
 - **Application Lifecycle Events** - React to app foreground/background transitions, in ViewModels or through the `IAppLifecycle` service
 - **Async Utilities** - `TaskPool` (bounded concurrency) and `Debouncer`
 - **Railway-Oriented Results** - `Result<T>` with `Map` / `Bind`
-- **Type-Safe Navigation** - Navigate between pages with strongly-typed parameters
+- **Navigation by Page Type** - `NavigateToAsync<TPage>()` on a `NavigationPage` or a `Shell`, pages resolved from dependency injection
 - **Parameter Passing** - Pass multiple parameters during navigation
 - **Bootstrapper Pattern** - Structured dependency injection with `BootstrapperBase`
 - **Image Helpers** - Resize and rotate images with EXIF orientation handling
 - **Base Classes** - MVVM foundation classes
-- **Extension Methods** - Common utilities for MAUI development
-- **Platform Helpers** - Android and iOS specific utilities
+- **Runtime Accessors** - `PlatformHelper` gives the MAUI application, window, root page and services
 
 ## Requirements
 
@@ -49,7 +52,9 @@ Install-Package MobileConcept.Core
 
 Add `.UseMobileConcept()` to your MAUI app builder and use a bootstrapper for DI:
 ```csharp
+using Microsoft.Extensions.Logging;
 using MobileConcept.Core.Extensions;
+using MobileConceptSample.Bootstrap;
 
 public static class MauiProgram
 {
@@ -78,9 +83,9 @@ public static class MauiProgram
 }
 ```
 The `.UseMobileConcept()` extension:
-- Registers core MobileConcept services (like `INavigationService`)
-- Configures platform-specific lifecycle events (Android/iOS) for foreground/background detection
-- Automatically forwards app lifecycle events to your ViewModels
+- Registers `INavigationService` and `IAppLifecycle` as singletons
+- Hooks the Android and iOS lifecycle callbacks for foreground/background detection
+- Forwards those transitions to the ViewModel of the page on screen, and to `IAppLifecycle`
 
 ---
 
@@ -88,10 +93,11 @@ The `.UseMobileConcept()` extension:
 
 ### BootstrapperBase
 
-Use `BootstrapperBase` to organize your dependency injection registrations in a clean, structured way:
+Use `BootstrapperBase` to organize your dependency injection registrations in a clean, structured way. The service collection is available as `Container`:
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 using MobileConcept.Core.Bootstrap;
+using MobileConceptSample.ViewModels;
 
 namespace MobileConceptSample.Bootstrap;
 
@@ -104,33 +110,41 @@ public SampleDemoBootstrapper(IServiceCollection services) : base(services)
     protected override void RegisterServices()
     {
         // Register your application services
-        Services.AddSingleton<IMyService, MyService>();
-        Services.AddTransient<IDataService, DataService>();
+        Container.AddSingleton<IMyService, MyService>();
+        Container.AddTransient<IDataService, DataService>();
     }
 
     protected override void RegisterViewModels()
     {
         // Register all ViewModels
-        Services.AddTransient<MainPageViewModel>();
-        Services.AddTransient<SecondPageViewModel>();
+        Container.AddTransient<MainPageViewModel>();
+        Container.AddTransient<SecondPageViewModel>();
     }
 
     protected override void RegisterViews()
     {
         // Register all Pages/Views
-        Services.AddTransient<MainPage>();
-        Services.AddTransient<SecondPage>();
+        Container.AddTransient<MainPage>();
+        Container.AddTransient<SecondPage>();
     }
 }
 ```
 ### BootstrapperBase Methods
 
-| Method | Purpose |
-|--------|---------|
-| `RegisterServices()` | Register application services, repositories, API clients |
-| `RegisterViewModels()` | Register all ViewModel classes |
-| `RegisterViews()` | Register all Page/View classes |
-| `Initialize()` | Calls all registration methods (called from MauiProgram.cs) |
+`Initialize()` (called from MauiProgram.cs) runs ten stages, in this order. Each one is an empty virtual method: override the ones you need.
+
+| Order | Method | Purpose |
+|---|--------|---------|
+| 1 | `RegisterEssentials()` | Essential platform services: secure storage, device info, preferences |
+| 2 | `RegisterPlatformServices()` | Platform-specific services and native implementations |
+| 3 | `RegisterServices()` | Application services |
+| 4 | `RegisterSerialization()` | JSON serialization |
+| 5 | `RegisterApi()` | API clients and their configuration |
+| 6 | `RegisterCommonServices()` | Common cross-platform services, such as connectivity |
+| 7 | `RegisterRepository()` | Data repositories |
+| 8 | `RegisterViewModels()` | All ViewModel classes |
+| 9 | `RegisterViews()` | All Page/View classes |
+| 10 | `RegisterHandlers()` | Custom handlers |
 
 ---
 
@@ -140,6 +154,7 @@ public SampleDemoBootstrapper(IServiceCollection services) : base(services)
 
 All ViewModels should inherit from `ViewModelBase` to gain access to lifecycle methods:
 ```csharp
+using System.Diagnostics;
 using MobileConcept.Core.ViewModels;
 
 public partial class MainPageViewModel : ViewModelBase
@@ -158,26 +173,20 @@ public partial class MainPageViewModel : ViewModelBase
 
     public override Task InitializeAsync(params object[] args)
     {
-        // Called after navigation with passed parameters
-        return Task.CompletedTask;
-    }
-
-    public override Task OnAppStartAsync()
-    {
-        // Called when the application starts
+        // Called before the page is shown, when navigation passes parameters
         return Task.CompletedTask;
     }
 
     public override Task OnAppEnterForegroundAsync()
     {
-        // Called when app returns from background
+        // Called when the app becomes active while this page is on screen
         Debug.WriteLine("App entered foreground");
         return Task.CompletedTask;
     }
 
     public override Task OnAppEnterBackgroundAsync()
     {
-        // Called when app goes to background
+        // Called when the app leaves the foreground while this page is on screen
         Debug.WriteLine("App entered background");
         return Task.CompletedTask;
     }
@@ -189,10 +198,12 @@ public partial class MainPageViewModel : ViewModelBase
 |--------|-------------|
 | `OnAppearingAsync()` | Called when the page appears. Use for data refresh. |
 | `OnDisappearingAsync()` | Called when the page disappears. Use for cleanup. |
-| `InitializeAsync(params object[] args)` | Called after navigation with parameters. |
-| `OnAppStartAsync()` | Called when the application starts. |
-| `OnAppEnterForegroundAsync()` | Called when app enters foreground (Android: OnResume, iOS: OnActivated). |
-| `OnAppEnterBackgroundAsync()` | Called when app enters background (Android: OnPause, iOS: OnResignActivation). |
+| `InitializeAsync(params object[] args)` | Called by `NavigateToAsync` before the page is shown, only when at least one parameter is passed. |
+| `OnAppEnterForegroundAsync()` | Called when the app becomes active (Android: `OnResume`, iOS: activation), on the ViewModel of the page on screen. |
+| `OnAppEnterBackgroundAsync()` | Called when the app leaves the foreground (Android: `OnPause`, iOS: resignation), on the ViewModel of the page on screen. |
+| `OnAppStartAsync()` | Part of the contract, but not called by the package in this version. |
+
+Foreground and background reach only the page that is currently displayed, when it derives from `BaseContentPage<T>`. For anything that must react whatever the page, use `IAppLifecycle` below.
 
 ### App-wide lifecycle service
 
@@ -212,7 +223,9 @@ public sealed class SessionService
     private Task SaveAsync() => Task.CompletedTask;
 }
 ```
-Cold start is not raised through these events: it is the initial activation.
+Handlers are awaited one after the other. An exception in a handler is caught and written to the debug output; the following handlers still run.
+
+The events follow the platform callbacks, with no filter on the first one: a subscriber that exists when the app starts also receives `AppEnterForegroundAsync` at launch. Keep a flag in the handler if the first activation must be ignored.
 
 ---
 
@@ -220,8 +233,12 @@ Cold start is not raised through these events: it is the initial activation.
 
 ### INavigationService
 
-The `INavigationService` provides type-safe navigation between pages:
+`INavigationService` navigates by page type. It works when the root page of the window is a `NavigationPage` or a `Shell`; any other root makes `NavigateToAsync` throw `InvalidOperationException`. Pages are resolved from dependency injection, so each page (and its ViewModel) must be registered, for instance in your bootstrapper.
 ```csharp
+using CommunityToolkit.Mvvm.Input;
+using MobileConcept.Core.Services;
+using MobileConcept.Core.ViewModels;
+
 public partial class MainPageViewModel(INavigationService navigationService) : ViewModelBase
 {
     [RelayCommand]
@@ -241,7 +258,7 @@ public partial class MainPageViewModel(INavigationService navigationService) : V
 ```
 ### Receiving Parameters
 
-In your destination ViewModel, override `InitializeAsync` to receive the parameters:
+In your destination ViewModel, override `InitializeAsync` to receive the parameters. It runs before the page is pushed, and only when the call passes at least one parameter:
 ```csharp
 public partial class SecondPageViewModel : ViewModelBase
 {
@@ -258,6 +275,19 @@ public partial class SecondPageViewModel : ViewModelBase
     }
 }
 ```
+Parameters are plain objects handed over by reference: nothing is serialized, and the ViewModel casts them back.
+
+### Members
+
+| Member | Description |
+|--------|-------------|
+| `NavigateToAsync<TPage>(bool animated = true)` | Pushes the page, without parameters. |
+| `NavigateToAsync<TPage>(params object[] args)` | Pushes the page after `InitializeAsync(args)` on its ViewModel. |
+| `NavigateToAsync<TPage>(bool animated, params object[] args)` | Same, choosing the animation. A `bool` given first is always read as `animated`: to pass a `bool` as the first parameter, write `NavigateToAsync<TPage>(true, myFlag)`. |
+| `GoBackAsync(bool animated = true)` | Goes back one page. Does nothing when there is no page to go back to. |
+| `GetCurrentPage()` / `GetCurrentPage<T>()` | The `ContentPage` on screen, found through a `Shell`, a `NavigationPage`, a `FlyoutPage` or a `TabbedPage`. |
+| `IsShellNavigation` / `IsStackNavigation` | The kind of root page. |
+
 ---
 
 ## Page Setup
@@ -280,7 +310,7 @@ Pages should inherit from `BaseContentPage<TViewModel>`:
 ```
 ### Code-Behind Configuration
 
-Enable lifecycle events in your page's code-behind:
+Pass the injected ViewModel to the base constructor; it becomes the `BindingContext`:
 ```csharp
 using MobileConcept.Core.Views;
 using MobileConceptSample.ViewModels;
@@ -292,13 +322,14 @@ public partial class MainPage
     public MainPage(MainPageViewModel viewModel) : base(viewModel)
     {
         InitializeComponent();
-        EnableLifecycleEvents = true;  // Enable automatic lifecycle event forwarding
     }
 }
 ```
+`OnAppearingAsync` and `OnDisappearingAsync` are always forwarded to the ViewModel. `EnableLifecycleEvents` (`true` by default) covers the app foreground and background calls: set it to `false` on a page that must not receive them.
+
 ### AppShell Configuration
 
-Register your routes in `AppShell.xaml`:
+With a `Shell`, declare your root pages as usual:
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
 <Shell x:Class="MobileConceptSample.AppShell"
@@ -314,6 +345,8 @@ Register your routes in `AppShell.xaml`:
 
 </Shell>
 ```
+The pages you reach with `NavigateToAsync` need no route of their own: the service registers one under the name of the page type the first time, then pushes the page.
+
 ---
 
 ## Complete Example
@@ -378,6 +411,80 @@ public partial class MainPageViewModel(INavigationService navigationService) : V
 ```
 ---
 
+## Async Utilities
+
+Both classes are in the `MobileConcept.Core.Tasks` namespace.
+
+### Debouncer
+
+`Debouncer` runs an action once calls have stopped for a delay (300 ms by default). Each new call cancels the one that was waiting:
+```csharp
+using MobileConcept.Core.Tasks;
+
+private readonly Debouncer _search = new(delayMilliseconds: 400);
+
+private Task OnSearchTextChangedAsync(string text) =>
+    _search.DebounceAsync(async token =>
+    {
+        var results = await api.SearchAsync(text, token);
+        if (!token.IsCancellationRequested)
+            Results = results;
+    });
+```
+The action receives a token that is cancelled when a newer call arrives or when `Cancel()` is called. `DebounceAsync` absorbs the `TaskCanceledException` that follows; any other exception thrown by the action reaches the caller. `Cancel()` drops the pending call and leaves the debouncer usable.
+
+### TaskPool
+
+`TaskPool` runs asynchronous work with a bounded number of operations at a time; the rest waits in a queue:
+```csharp
+using MobileConcept.Core.Tasks;
+
+using var pool = new TaskPool(threadsMaxCount: 2);
+
+_ = pool.EnqueueAsync(() => LoadBrandsAsync());
+var stations = await pool.EnqueueAsync(() => LoadStationsAsync());   // returns the result
+
+await pool.WaitForCompletionAsync();
+```
+
+| Member | Description |
+|--------|-------------|
+| `TaskPool(int threadsMaxCount)` | Maximum number of operations running together. Throws `ArgumentException` for 0 or less. |
+| `EnqueueAsync(Func<Task> task, Action? onComplete = null)` | Queues work. The returned task ends with the work, or carries its exception. `onComplete` runs when the work ends, even after a failure. |
+| `EnqueueAsync<T>(Func<Task<T>> task, Action? onComplete = null)` | Same, with a result. |
+| `EnqueueAsync<T>(Func<Task<T>> task, Action<T>? onComplete)` | `onComplete` receives the result, on success only. |
+| `WaitForCompletionAsync()` | Completes when nothing is queued or running. |
+| `Completed` | Raised each time the pool becomes empty. |
+| `Dispose()` | Ends the pool: `EnqueueAsync` then throws `ObjectDisposedException`. Wait for the work to finish before disposing. |
+
+---
+
+## Railway-Oriented Results
+
+`Result<T>` carries either a value or an error message, and `Bind` / `Map` chain operations without `try` / `catch` at every step. A failure passes through the rest of the chain untouched:
+```csharp
+using MobileConcept.Core.RoP;
+using MobileConcept.Core.RoP.Extensions;
+
+Result<int> ParseAge(string text) =>
+    int.TryParse(text, out var age)
+        ? Result<int>.Success(age)
+        : Result<int>.Failure("Not a number");
+
+Result<int> CheckAdult(int age) =>
+    age >= 18
+        ? Result<int>.Success(age)
+        : Result<int>.Failure("Must be 18 or older");
+
+var welcome = ParseAge(input)
+    .Bind(age => CheckAdult(age))           // next step returns a Result
+    .Map(age => $"Welcome, you are {age}"); // next step returns a plain value
+
+var text = welcome.IsSuccess ? welcome.Value : welcome.Error;
+```
+
+---
+
 ## Image Helpers
 
 ### Image Rotation and Resizing
@@ -429,9 +536,24 @@ private async Task MediaClickAsync(string mediaType)
 #### Why use ResizeProportionalWithExifRotation?
 
 - **EXIF Rotation**: Automatically reads and applies the correct orientation from image metadata
-- **Proportional Resize**: Maintains aspect ratio while fitting within specified dimensions
-- **Memory Efficient**: Optimizes image size for mobile devices
+- **Proportional Resize**: Maintains aspect ratio while fitting within specified dimensions (1200 × 1200 by default); a smaller image is never enlarged
+- **JPEG Output**: Returns a new stream encoded as JPEG, at the `quality` you give (90 by default)
 - **Cross-Platform**: Works consistently on both Android and iOS
+
+`ResizeWithExifRotation(stream, targetWidth, targetHeight, quality)` resizes to exactly the size you give, without cropping: keep the proportions of the source, or the image is stretched.
+
+---
+
+## Runtime Accessors
+
+`PlatformHelper` (namespace `MobileConcept.Core.Helpers`) gives static access to the MAUI objects a service sometimes needs. Each method returns `null` when the object does not exist yet.
+
+| Method | Returns |
+|--------|---------|
+| `GetApplication()` | The MAUI `Application`. |
+| `GetCurrentWindow()` | The first window of the application. |
+| `GetMainPage()` | The root page of that window. |
+| `GetServices()` | The application's `IServiceProvider`. |
 
 ---
 
@@ -462,11 +584,11 @@ MyMauiApp/
 
 1. **Always call `.UseMobileConcept()`** - This is required for lifecycle events to work
 2. **Use the Bootstrapper pattern** - Keep DI registrations organized and maintainable
-3. **Always enable lifecycle events** - Set `EnableLifecycleEvents = true` in your page constructor
+3. **Register every page and ViewModel** - `NavigateToAsync` resolves pages from dependency injection
 4. **Use `OnAppearingAsync` for data loading** - This ensures fresh data when returning to a page
 5. **Clean up in `OnDisappearingAsync`** - Cancel subscriptions and release resources
 6. **Use `OnAppEnterBackgroundAsync` to save state** - Persist important data before the app is suspended
-7. **Pass only serializable parameters** - Keep navigation parameters simple and serializable
+7. **Keep navigation parameters simple** - They arrive as `object`; the destination casts them by position
 
 ---
 
@@ -475,7 +597,7 @@ MyMauiApp/
 | Platform | Foreground Event | Background Event |
 |----------|-----------------|------------------|
 | Android | `OnResume` | `OnPause` |
-| iOS | `OnActivated` | `OnResignActivation` |
+| iOS | `OnActivated`, or `SceneOnActivated` for an app on the UIKit scene lifecycle | `OnResignActivation`, or `SceneOnResignActivation` |
 
 ---
 
@@ -493,4 +615,4 @@ For issues and questions, please visit our [GitHub repository](https://github.co
 
 ---
 
-Part of the **MobileConcept.Maui** suite of packages for .NET MAUI development.
+Part of the **MobileConcept.Core** packages for .NET MAUI development.

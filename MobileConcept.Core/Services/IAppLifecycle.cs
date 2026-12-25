@@ -4,7 +4,8 @@ namespace MobileConcept.Core.Services;
 /// App-wide lifecycle events fired when the application enters foreground or
 /// background. Subscribe from any DI-resolved component (services, ViewModels,
 /// AppShell) for cross-cutting concerns like session refresh, telemetry, etc.
-/// Cold start is not fired through these events — it is the initial activation.
+/// The events follow the platform callbacks with no filter on the first one: a
+/// subscriber that exists when the app starts is also called at launch.
 /// </summary>
 public interface IAppLifecycle
 {
