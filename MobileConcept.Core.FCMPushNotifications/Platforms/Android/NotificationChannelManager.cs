@@ -17,8 +17,8 @@ internal static class NotificationChannelManager
     private static bool _channelsEnsured;
 
     /// <summary>
-    /// Idempotent. Crée tous les channels déclarés par opts.AndroidChannels + un
-    /// channel fallback. À appeler depuis PushNotificationService.ctor.
+    /// Idempotent. Crée tous les channels déclarés par opts.AndroidChannels, puis le
+    /// channel fallback s'il n'est pas l'un d'eux. À appeler depuis PushNotificationService.ctor.
     /// </summary>
     public static void EnsureChannels(FCMOptions opts)
     {
@@ -29,11 +29,18 @@ internal static class NotificationChannelManager
         var nm = (NotificationManager?)ctx.GetSystemService(Context.NotificationService);
         if (nm is null) return;
 
-        // Fallback channel toujours créé (utilisé si data[ChannelIdDataField] absent)
-        Create(nm, opts.FallbackChannelId, "Notifications", NotificationImportance.Default, null);
-
+        var fallbackIsDeclared = false;
         foreach (var ch in opts.AndroidChannels)
+        {
             Create(nm, ch.Id, ch.Name, MapImportance(ch.Importance), ch.Description);
+            if (ch.Id == opts.FallbackChannelId) fallbackIsDeclared = true;
+        }
+
+        // Fallback (utilisé si data[ChannelIdDataField] est absent ou inconnu) : créé sous
+        // un nom générique seulement quand l'app ne l'a pas déclaré. Désigner l'un de ses
+        // propres channels comme fallback est permis ; il garde alors son nom.
+        if (!fallbackIsDeclared)
+            Create(nm, opts.FallbackChannelId, "Notifications", NotificationImportance.Default, null);
 
         _channelsEnsured = true;
     }
@@ -46,7 +53,19 @@ internal static class NotificationChannelManager
         string? description)
     {
         var existing = nm.GetNotificationChannel(id);
-        if (existing is not null) return;   // pas de re-création (sinon override les prefs user)
+        if (existing is not null)
+        {
+            // Sur un channel existant, Android ne laisse changer que le nom et la
+            // description. On les remet à jour s'ils ont changé (libellé corrigé par
+            // l'app, ou channel créé autrefois sous le nom du fallback), en reprenant
+            // l'importance en place : les réglages de l'utilisateur ne bougent pas.
+            if (existing.Name?.ToString() == name && (existing.Description ?? "") == (description ?? "")) return;
+
+            var renamed = new NotificationChannel(id, name, existing.Importance);
+            if (description is not null) renamed.Description = description;
+            nm.CreateNotificationChannel(renamed);
+            return;
+        }
 
         var channel = new NotificationChannel(id, name, importance);
         if (description is not null) channel.Description = description;

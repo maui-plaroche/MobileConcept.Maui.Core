@@ -32,7 +32,10 @@ public sealed class FCMOptions
     /// </summary>
     public string ChannelIdDataField { get; set; } = "channelId";
 
-    /// <summary>Channel fallback si data[ChannelIdDataField] absent ou inconnu.</summary>
+    /// <summary>
+    /// Channel fallback si data[ChannelIdDataField] absent ou inconnu. Peut être l'identifiant
+    /// d'un channel de <see cref="AndroidChannels"/> ; sinon le paquet le crée sous le nom « Notifications ».
+    /// </summary>
     public string FallbackChannelId { get; set; } = "default";
 
     /// <summary>

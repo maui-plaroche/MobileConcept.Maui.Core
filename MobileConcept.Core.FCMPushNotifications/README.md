@@ -74,11 +74,11 @@ required: `UseFCMPushNotifications` throws `InvalidOperationException` at startu
 when one is missing. Without `DefaultSmallIconResourceId`, Android shows a white
 square in place of the icon.
 
-On Android the package creates your channels at startup, plus one channel with the
-id `FallbackChannelId`, always named "Notifications". Keep that id different from
-the ids of `AndroidChannels`: a channel declared under the same id is not created,
-and the category shows as "Notifications" in the system settings. An existing
-channel is never modified, so the user's own settings are kept.
+On Android the package creates your channels at startup. `FallbackChannelId` may be
+the id of one of them; if it is not, the package also creates a channel with that
+id, named "Notifications". On a channel that already exists, only the name and the
+description are brought up to date: its importance and the user's own settings are
+kept.
 
 ### 3. Init at platform entry points
 
