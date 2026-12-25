@@ -32,6 +32,12 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     /// la vue n'a pas de taille.</summary>
     private const double AssumedWidthDp = 400.0;
 
+    /// <summary>Écart au-delà duquel une destination est « loin », en degrés.</summary>
+    private const double FlyOverThresholdDegrees = 0.5;
+
+    private const int FlyOverZoomOutMs = 600;
+    private const int FlyOverZoomInMs = 500;
+
     /// <summary>Correspondance des propriétés du contrôle ; à chaîner par une
     /// sous-classe qui en ajoute.</summary>
     public static readonly IPropertyMapper<TMap, GoogleMapHandler<TMap>> MapMapper =
@@ -42,6 +48,8 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
 
     private bool _connected;
     private GoogleMapPinLayer? _pinLayer;
+    private int _navigation;
+    private bool _flyingOver;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public GoogleMapHandler() : base(MapMapper) { }
@@ -84,6 +92,8 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     protected override void DisconnectHandler(MapView platformView)
     {
         _connected = false;
+        _navigation++;
+        _flyingOver = false;
         VirtualView.NavigationRequested -= OnNavigationRequested;
         _pinLayer?.Detach();
         _pinLayer = null;
@@ -124,6 +134,66 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         var update = CreateRegionUpdate(region);
         if (animated) map.AnimateCamera(update);
         else map.MoveCamera(update);
+    }
+
+    /// <summary>Rejoint la destination demandée, selon
+    /// <see cref="NativeMapView.NavigationStyle"/>.</summary>
+    protected virtual void Navigate(MapNavigationRequest request)
+    {
+        var token = ++_navigation;
+        _flyingOver = false;
+        if (Map is not { } map) return;   // carte pas prête : la région en attente sera rejouée
+
+        var region = request.Region;
+        var flyOver = request.Animated
+                      && VirtualView.NavigationStyle == MapNavigationStyle.FlyOver
+                      && !AndroidMotion.IsReduced(Context);
+        if (!flyOver)
+        {
+            ApplyRegion(region, request.Animated);
+            return;
+        }
+
+        var current = map.CameraPosition.Target;
+        var latDiff = Math.Abs(current.Latitude - region.Latitude);
+        var lonDiff = Math.Abs(current.Longitude - region.Longitude);
+        var arrival = new CameraCallback(onFinish: () =>
+        {
+            if (request.Ripple && token == _navigation && _connected) AddRipple();
+        });
+
+        if (latDiff <= FlyOverThresholdDegrees && lonDiff <= FlyOverThresholdDegrees)
+        {
+            // Destination proche : pas de recul.
+            map.AnimateCamera(CreateRegionUpdate(region), FlyOverZoomInMs, arrival);
+            return;
+        }
+
+        // Destination lointaine : recul sur un cadre qui contient le départ et
+        // l'arrivée, puis descente sur l'arrivée.
+        var midLat = (current.Latitude + region.Latitude) / 2;
+        var midLon = (current.Longitude + region.Longitude) / 2;
+        var outSpan = Math.Min(Math.Max(Math.Max(latDiff, lonDiff) * 1.4, 2.0), 120.0);
+        // À 400 dp de large, un zoom z montre environ 562 / 2^z degrés de longitude.
+        var outZoom = (float)Math.Max(2, Math.Round(9 - Math.Log2(outSpan)));
+
+        _flyingOver = true;
+        map.AnimateCamera(
+            CameraUpdateFactory.NewLatLngZoom(new LatLng(midLat, midLon), outZoom),
+            FlyOverZoomOutMs,
+            new CameraCallback(
+                onFinish: () =>
+                {
+                    // Remplacée par une navigation plus récente, ou handler déconnecté.
+                    if (token != _navigation || Map is not { } ready) return;
+                    _flyingOver = false;
+                    ready.AnimateCamera(CreateRegionUpdate(region), FlyOverZoomInMs, arrival);
+                },
+                onCancel: () =>
+                {
+                    // Geste de l'utilisateur pendant le recul : la carte lui appartient.
+                    if (token == _navigation) _flyingOver = false;
+                }));
     }
 
     /// <summary>Affiche la position de l'utilisateur si l'app a déjà la
@@ -185,6 +255,8 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     private void HandleCameraIdle()
     {
         if (Map is not { } map || ((IElementHandler)this).VirtualView is not TMap view) return;
+        // Recul d'un survol : la zone intermédiaire n'est pas signalée.
+        if (_flyingOver) return;
 
         var visible = map.Projection.VisibleRegion.LatLngBounds;
         view.SendRegionChanged(new MapBounds(
@@ -200,7 +272,7 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         {
             // Demande arrivée après la déconnexion : plus de carte à déplacer.
             if (!_connected) return;
-            ApplyRegion(request.Region, request.Animated);
+            Navigate(request);
         });
 
     private CameraUpdate CreateRegionUpdate(MapRegion region)
@@ -218,6 +290,40 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         return width > 0 && height > 0
             ? CameraUpdateFactory.NewLatLngBounds(bounds, width, height, 0)
             : CameraUpdateFactory.NewLatLngZoom(new LatLng(region.Latitude, region.Longitude), EstimateZoom(region));
+    }
+
+    /// <summary>Onde au centre de la carte (= la destination) : un disque qui
+    /// s'étend et s'efface en 0,75 s.</summary>
+    private void AddRipple()
+    {
+        if (VirtualView.NavigationRippleColor is not { } color) return;
+
+        var parent = PlatformView;
+        var density = parent.Context?.Resources?.DisplayMetrics?.Density ?? 1f;
+        var size = (int)(36 * density);
+        var tint = color.ToPlatform();
+
+        var background = new GradientDrawable();
+        background.SetShape(ShapeType.Oval);
+        background.SetColor(global::Android.Graphics.Color.Argb(71, tint.R, tint.G, tint.B));
+        background.SetStroke((int)(2 * density), global::Android.Graphics.Color.Argb(191, tint.R, tint.G, tint.B));
+        var ripple = new AView(parent.Context) { Background = background };
+
+        parent.AddView(ripple, new FrameLayout.LayoutParams(size, size)
+        {
+            LeftMargin = parent.Width / 2 - size / 2,
+            TopMargin = parent.Height / 2 - size / 2,
+        });
+
+        var set = new AnimatorSet();
+        set.PlayTogether(
+            ObjectAnimator.OfFloat(ripple, "scaleX", 1f, 4.5f)!,
+            ObjectAnimator.OfFloat(ripple, "scaleY", 1f, 4.5f)!,
+            ObjectAnimator.OfFloat(ripple, "alpha", 1f, 0f)!);
+        set.SetDuration(750);
+        set.SetInterpolator(new DecelerateInterpolator());
+        set.AnimationEnd += (_, _) => parent.RemoveView(ripple);
+        set.Start();
     }
 
     /// <summary>Zoom auquel un cercle de rayon donné tient dans une largeur
@@ -242,5 +348,12 @@ internal sealed class MapReadyCallback(Action<GoogleMap> onReady) : Java.Lang.Ob
 internal sealed class CameraIdleListener(Action onIdle) : Java.Lang.Object, GoogleMap.IOnCameraIdleListener
 {
     public void OnCameraIdle() => onIdle();
+}
+
+internal sealed class CameraCallback(Action onFinish, Action? onCancel = null)
+    : Java.Lang.Object, GoogleMap.ICancelableCallback
+{
+    public void OnFinish() => onFinish();
+    public void OnCancel() => onCancel?.Invoke();
 }
 #endif

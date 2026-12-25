@@ -8,6 +8,10 @@ internal interface IMapKitMapHost
 {
     /// <summary>Pins de la carte ; null quand le handler est déconnecté.</summary>
     MapKitPinLayer? PinLayer { get; }
+
+    /// <summary>false pendant le recul d'un survol : la zone intermédiaire ne
+    /// doit pas être signalée.</summary>
+    bool ShouldReportRegion();
 }
 
 /// <summary>
@@ -38,6 +42,7 @@ public class MapKitMapDelegate : MKMapViewDelegate
     /// signalé : c'est à l'app de filtrer les doublons si elle en a besoin.</summary>
     public override void RegionChanged(MKMapView mapView, bool animated)
     {
+        if (Host is { } host && !host.ShouldReportRegion()) return;
         VirtualView?.SendRegionChanged(BoundsOf(mapView));
     }
 

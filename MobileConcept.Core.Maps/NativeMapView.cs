@@ -47,6 +47,24 @@ public class NativeMapView : View
         set => SetValue(AnimationsProperty, value);
     }
 
+    /// <summary>Propriété liable de <see cref="NavigationStyle"/>.</summary>
+    public static readonly BindableProperty NavigationStyleProperty = BindableProperty.Create(
+        nameof(NavigationStyle), typeof(MapNavigationStyle), typeof(NativeMapView), MapNavigationStyle.Direct);
+
+    /// <summary>Façon dont la caméra rejoint une destination. Sans effet sur un
+    /// déplacement non animé, ni quand le système demande de réduire les
+    /// animations : le déplacement est alors direct.</summary>
+    public MapNavigationStyle NavigationStyle
+    {
+        get => (MapNavigationStyle)GetValue(NavigationStyleProperty);
+        set => SetValue(NavigationStyleProperty, value);
+    }
+
+    /// <summary>Couleur de l'onde qui marque l'arrivée, au centre de la carte,
+    /// avec <see cref="MapNavigationStyle.FlyOver"/>. null (défaut) : pas d'onde.
+    /// Un appel à <see cref="NavigateTo"/> peut s'en passer (<c>ripple: false</c>).</summary>
+    public Color? NavigationRippleColor { get; set; }
+
     /// <summary>Propriété liable de <see cref="ShowsUserLocation"/>.</summary>
     public static readonly BindableProperty ShowsUserLocationProperty = BindableProperty.Create(
         nameof(ShowsUserLocation), typeof(bool), typeof(NativeMapView), false);
@@ -102,11 +120,17 @@ public class NativeMapView : View
     /// <summary>Déplace la carte pour que le cercle de centre donné et de rayon
     /// <paramref name="radiusKm"/> tienne à l'écran. Le déplacement est animé si
     /// <paramref name="animated"/> et <see cref="Animations"/> valent tous deux true.</summary>
-    public void NavigateTo(double latitude, double longitude, double radiusKm, bool animated = true)
+    /// <param name="latitude">Latitude du centre, en degrés.</param>
+    /// <param name="longitude">Longitude du centre, en degrés.</param>
+    /// <param name="radiusKm">Rayon qui doit tenir à l'écran, en kilomètres.</param>
+    /// <param name="animated">false : déplacement immédiat.</param>
+    /// <param name="ripple">false : pas d'onde à l'arrivée pour ce déplacement, par
+    /// exemple quand le centre de la carte est recouvert par un autre élément.</param>
+    public void NavigateTo(double latitude, double longitude, double radiusKm, bool animated = true, bool ripple = true)
     {
         var region = new MapRegion(latitude, longitude, radiusKm);
         PendingRegion = region;
-        NavigationRequested?.Invoke(this, new MapNavigationRequest(region, animated && Animations));
+        NavigationRequested?.Invoke(this, new MapNavigationRequest(region, animated && Animations, ripple));
     }
 
     /// <summary>Derniers pins demandés par <see cref="SetPins"/> : le handler

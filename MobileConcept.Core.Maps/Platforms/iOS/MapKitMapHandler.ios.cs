@@ -25,6 +25,12 @@ namespace MobileConcept.Core.Maps;
 public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHost
     where TMap : NativeMapView
 {
+    /// <summary>Écart au-delà duquel une destination est « loin », en degrés.</summary>
+    private const double FlyOverThresholdDegrees = 0.5;
+
+    /// <summary>Durée laissée au recul avant de redescendre, en millisecondes.</summary>
+    private const int FlyOverZoomOutMs = 620;
+
     /// <summary>Correspondance des propriétés du contrôle ; à chaîner par une
     /// sous-classe qui en ajoute.</summary>
     public static readonly IPropertyMapper<TMap, MapKitMapHandler<TMap>> MapMapper =
@@ -37,6 +43,9 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
 
     private MKMapViewDelegate? _delegate;
     private MapKitPinLayer? _pinLayer;
+    private int _navigation;
+    private bool _flyingOver;
+    private bool _regionSkipped;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public MapKitMapHandler() : base(MapMapper) { }
@@ -46,6 +55,13 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     protected MapKitMapHandler(IPropertyMapper mapper) : base(mapper) { }
 
     MapKitPinLayer? IMapKitMapHost.PinLayer => _pinLayer;
+
+    bool IMapKitMapHost.ShouldReportRegion()
+    {
+        if (!_flyingOver) return true;
+        _regionSkipped = true;
+        return false;
+    }
 
     /// <summary>Crée la carte native, sans boussole. À redéfinir pour la régler
     /// autrement.</summary>
@@ -81,6 +97,8 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     protected override void DisconnectHandler(MKMapView platformView)
     {
         VirtualView.NavigationRequested -= OnNavigationRequested;
+        _navigation++;
+        _flyingOver = false;
         _pinLayer?.Detach();
         _pinLayer = null;
         platformView.Delegate = null!;
@@ -97,13 +115,112 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
             new CLLocationCoordinate2D(region.Latitude, region.Longitude), meters, meters), animated);
     }
 
+    /// <summary>Rejoint la destination demandée, selon
+    /// <see cref="NativeMapView.NavigationStyle"/>.</summary>
+    protected virtual void Navigate(MapNavigationRequest request)
+    {
+        var token = ++_navigation;
+        _flyingOver = false;
+
+        var region = request.Region;
+        var flyOver = request.Animated
+                      && VirtualView.NavigationStyle == MapNavigationStyle.FlyOver
+                      && !UIAccessibility.IsReduceMotionEnabled;
+        if (!flyOver)
+        {
+            ApplyRegion(region, request.Animated);
+            return;
+        }
+
+        var current = PlatformView.CenterCoordinate;
+        var latDiff = Math.Abs(current.Latitude - region.Latitude);
+        var lonDiff = Math.Abs(current.Longitude - region.Longitude);
+        if (latDiff <= FlyOverThresholdDegrees && lonDiff <= FlyOverThresholdDegrees)
+        {
+            // Destination proche : pas de recul.
+            ApplyRegion(region, animated: true);
+            if (request.Ripple) AddRipple();
+            return;
+        }
+
+        // Destination lointaine : recul sur un cadre qui contient le départ et
+        // l'arrivée, puis descente sur l'arrivée.
+        var midLat = (current.Latitude + region.Latitude) / 2;
+        var midLon = (current.Longitude + region.Longitude) / 2;
+        var outSpan = Math.Min(Math.Max(Math.Max(latDiff, lonDiff) * 1.4, 2.0), 120.0);
+        // MapKit refuse une région qui déborde des pôles.
+        var latSpan = Math.Max(1.0, Math.Min(outSpan, 2 * (85 - Math.Abs(midLat))));
+        _flyingOver = true;
+        PlatformView.SetRegion(
+            new MKCoordinateRegion(
+                new CLLocationCoordinate2D(midLat, midLon),
+                new MKCoordinateSpan(latSpan, outSpan)),
+            animated: true);
+
+        _ = Task.Delay(FlyOverZoomOutMs).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            // Remplacée par une navigation plus récente, ou handler déconnecté.
+            if (token != _navigation || _delegate is null) return;
+
+            // Lancer la descente interrompt le recul, et MapKit signale alors, dans
+            // cet appel même, la zone où le recul s'est arrêté : le filtre reste
+            // donc en place jusqu'au retour de l'appel.
+            _regionSkipped = false;
+            ApplyRegion(region, animated: true);
+            _flyingOver = false;
+
+            // Cas limite : descente appliquée sans animation. Son signal vient
+            // d'être filtré avec celui du recul, il est rejoué ici.
+            if (_regionSkipped && IsCenteredOn(region))
+                VirtualView.SendRegionChanged(MapKitMapDelegate.BoundsOf(PlatformView));
+
+            if (request.Ripple) AddRipple();
+        }));
+    }
+
+    /// <summary>true si la carte est déjà cadrée sur le centre de
+    /// <paramref name="region"/>, à un dixième de la zone visible près.</summary>
+    private bool IsCenteredOn(MapRegion region)
+    {
+        var current = PlatformView.Region;
+        return Math.Abs(current.Center.Latitude - region.Latitude) < current.Span.LatitudeDelta * 0.1
+            && Math.Abs(current.Center.Longitude - region.Longitude) < current.Span.LongitudeDelta * 0.1;
+    }
+
     private void OnNavigationRequested(object? sender, MapNavigationRequest request) =>
         MainThread.BeginInvokeOnMainThread(() =>
         {
             // Demande arrivée après la déconnexion : plus de carte à déplacer.
             if (_delegate is null) return;
-            ApplyRegion(request.Region, request.Animated);
+            Navigate(request);
         });
+
+    /// <summary>Onde au centre de la carte (= la destination) : un disque qui
+    /// s'étend et s'efface en 0,75 s.</summary>
+    private void AddRipple()
+    {
+        if (VirtualView.NavigationRippleColor is not { } color) return;
+
+        var map = PlatformView;
+        var tint = color.ToPlatform();
+        const float radius = 18f;
+        var ripple = new UIView(new CGRect(map.Bounds.Width / 2 - radius, map.Bounds.Height / 2 - radius,
+                                           radius * 2, radius * 2))
+        {
+            BackgroundColor = tint.ColorWithAlpha(0.28f),
+            UserInteractionEnabled = false,
+        };
+        ripple.Layer.CornerRadius = radius;
+        ripple.Layer.BorderColor = tint.ColorWithAlpha(0.75f).CGColor;
+        ripple.Layer.BorderWidth = 2f;
+        map.AddSubview(ripple);
+
+        UIView.Animate(0.75, () =>
+        {
+            ripple.Transform = CGAffineTransform.MakeScale(4.5f, 4.5f);
+            ripple.Alpha = 0f;
+        }, ripple.RemoveFromSuperview);
+    }
 
     private void UpdateEdgeToEdge()
     {

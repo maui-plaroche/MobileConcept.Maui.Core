@@ -22,4 +22,7 @@ public sealed record MapBounds(double LatMin, double LatMax, double LonMin, doub
 
 /// <summary>Demande de déplacement de la carte émise par
 /// <see cref="NativeMapView.NavigateTo"/>.</summary>
-public sealed record MapNavigationRequest(MapRegion Region, bool Animated);
+/// <param name="Region">Région à cadrer.</param>
+/// <param name="Animated">true si le déplacement est animé.</param>
+/// <param name="Ripple">true si l'arrivée peut être marquée d'une onde.</param>
+public sealed record MapNavigationRequest(MapRegion Region, bool Animated, bool Ripple = true);
