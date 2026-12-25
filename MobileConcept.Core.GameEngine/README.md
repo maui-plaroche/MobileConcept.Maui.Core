@@ -10,6 +10,8 @@ Moteur maison en C# construit depuis zéro. SkiaSharp est la bibliothèque de de
 - `MobileConcept.Core.GameEngine.Maui` : hôte MAUI. `GameCanvasView` (mode processeur ou carte graphique), `DisplayFrameSource` (images déclenchées par l'écran), `MetalSurface` (Metal sur iOS), `FrameDiagnosticsLog` (mesures), `NativeGameLayer` et `NativeWindowEffects` (jeu et effets dans UIWindow iOS / DecorView Android). Référence le Core existant.
 - `MobileConcept.Core.GameEngine.Tests` : tests indépendants d'un téléphone.
 
+Espaces de noms : `MobileConcept.Core.GameEngine` pour le cœur, `MobileConcept.Core.GameEngine.Maui` pour l'hôte. `DisplayFrameSource`, `FrameDiagnosticsLog` et `VulkanRenderer` sont internes à l'hôte : ils se pilotent par `GameCanvasView` (`MaximumFramesPerSecond`, `FrameDiagnostics`, `AndroidGpu`). Les exemples de cette page qui utilisent `GameCanvasView`, `IWindowEffects` ou `NativeGameLayer` demandent le paquet `MobileConcept.Core.GameEngine.Maui`.
+
 Les applications habituelles continuent à utiliser `MobileConcept.Core` seul. Une application de jeu référence le module MAUI et appelle :
 
 ```csharp
@@ -34,6 +36,152 @@ effects.Play(page.Window, EffectPreset.Victory, new Vector2(.5f, .3f));
 effects.Clear(page.Window);
 ```
 
+## Exemples d'utilisation
+
+### Une scène
+
+Une scène anime dans `Update` et dessine dans `Render`. Elle possède ses textures et les libère.
+
+```csharp
+using System.Numerics;
+using MobileConcept.Core.GameEngine;
+using SkiaSharp;
+
+public sealed class BoardScene : IGameScene
+{
+    private readonly IsometricProjection projection = new();   // cases de 96 × 48, élévation 48
+    private readonly Camera2D camera = new() { Zoom = 1.5f };
+    private readonly TextureCache textures = new();
+    private readonly ParticleSystem particles = new();
+    private readonly SKImage atlas;
+    private readonly SpriteAnimation walk;
+    private Vector3 hero = new(2, 3, 0);                        // X et Y en cases, Z en hauteur
+
+    public BoardScene(Stream heroAtlas)
+    {
+        // Le cache refuse une image trop grande avant de l'allouer (InvalidDataException).
+        atlas = SKImage.FromBitmap(textures.Load("hero", heroAtlas));
+
+        // Quatre images de 64 × 96 côte à côte dans l'atlas, pivot aux pieds.
+        var frames = Enumerable.Range(0, 4)
+            .Select(i => new SpriteFrame(SKRect.Create(i * 64, 0, 64, 96), new Vector2(.5f, 1f)));
+        walk = new SpriteAnimation(frames, framesPerSecond: 8);
+    }
+
+    public void Update(float deltaSeconds)
+    {
+        walk.Update(deltaSeconds);
+        particles.Update(deltaSeconds);
+    }
+
+    public void Render(SKCanvas canvas, SKSize viewport)
+    {
+        canvas.Clear(SKColors.Black);
+        camera.Offset = new Vector2(viewport.Width / 2, viewport.Height / 3);
+
+        var feet = camera.WorldToScreen(projection.Project(hero));
+        walk.Draw(canvas, atlas, feet, camera.Zoom);
+        particles.Draw(canvas);
+    }
+
+    /// <summary>Case sous un point de l'écran : inverser la caméra, puis la projection.</summary>
+    public Vector2 CellAt(Vector2 screenPoint) =>
+        projection.Unproject(camera.ScreenToWorld(screenPoint));
+
+    public void Celebrate() =>
+        particles.Emit(EffectPreset.Goal, camera.WorldToScreen(projection.Project(hero)));
+
+    public void Dispose()
+    {
+        atlas.Dispose();
+        particles.Dispose();
+        textures.Dispose();
+    }
+}
+```
+
+### Pas fixe, interpolation et gestes
+
+Dans un projet MAUI, `Easing` et `SwipeDirection` existent aussi dans `Microsoft.Maui`, que les `using` implicites importent : le compilateur signale une référence ambiguë. Un alias en tête de fichier la lève.
+
+```csharp
+using Easing = MobileConcept.Core.GameEngine.Easing;
+using SwipeDirection = MobileConcept.Core.GameEngine.SwipeDirection;
+```
+
+```csharp
+// Règles à pas fixe quel que soit le rythme de l'écran : de 0 à 6 pas de 1/60 s par image.
+private readonly FixedStepClock clock = new(stepSeconds: 1.0 / 60, maxSteps: 6);
+
+public void Update(float deltaSeconds)
+{
+    clock.Advance(deltaSeconds, step => rules.Step(step));
+    float blend = clock.Interpolation;                      // de 0 à 1 entre deux pas, pour le dessin
+    drawn = Vector3.Lerp(previous, current, Easing.SmoothStep(blend));
+}
+```
+
+```csharp
+// Balayage : la direction dominante, ou null sous 24 unités.
+switch (SwipeGesture.Resolve(end - start))
+{
+    case SwipeDirection.Left: rules.Move(-1, 0); break;
+    case SwipeDirection.Right: rules.Move(1, 0); break;
+    case SwipeDirection.Up: rules.Move(0, -1); break;
+    case SwipeDirection.Down: rules.Move(0, 1); break;
+}
+```
+
+### Limites du cache de textures
+
+```csharp
+// Côté maximum 512 px, budget de 8 Mio, fichier encodé de 1 Mio au plus.
+using var textures = new TextureCache(new TextureLimits(512, 8 * 1024 * 1024, 1024 * 1024));
+var bitmap = textures.Load("tiles", stream);   // même clé : même image, sans nouveau décodage
+long used = textures.ResidentBytes;
+textures.Clear();                              // libère tout avant le monde suivant
+```
+
+### Dans une page MAUI
+
+```csharp
+using System.Numerics;
+using MobileConcept.Core.GameEngine;
+using MobileConcept.Core.GameEngine.Maui;
+
+public sealed class GamePage : ContentPage
+{
+    private readonly IWindowEffects effects;
+    private readonly GameCanvasView canvas;
+
+    public GamePage(IWindowEffects effects, BoardScene scene)
+    {
+        this.effects = effects;
+        canvas = new GameCanvasView(gpu: true) { Scene = scene, MaximumFramesPerSecond = 120 };
+        Content = canvas;
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        canvas.Start();
+    }
+
+    protected override void OnDisappearing()
+    {
+        canvas.Stop();
+        base.OnDisappearing();
+    }
+
+    private void OnLevelWon()
+    {
+        // Position dans la fenêtre, de 0 à 1 sur chaque axe.
+        if (Window is { } window)
+            effects.Play(window, EffectPreset.Victory, new Vector2(.5f, .3f));
+    }
+}
+```
+
 ## Règles 2.5D
 
 1. Monde logique XY en cases, Z en hauteur ; projection `(x-y)*tileWidth/2, (x+y)*tileHeight/2-z*elevation`. Défaut : 96×48, élévation 48.
@@ -54,7 +202,7 @@ Les limites sont des garde-fous configurables de départ, pas une garantie unive
 - Un seul monde actif ; décharger son cache avant le suivant. Ni `SKBitmap.Copy`, ni `SKImage.FromBitmap` répété, ni encodage PNG dans la boucle de rendu.
 - Mode processeur : `GameCanvasView` réduit la taille du canvas AVANT l'allocation native (par défaut 1024 px sur le grand côté et 786432 pixels, réglables par `MaxRasterDimension` et `MaxRasterPixels`), puis agrandit la vue par le compositeur natif. `IgnorePixelScaling` seul ne suffit pas à limiter le bitmap Android.
 - Mode carte graphique : pas de bitmap plein écran côté processeur ; les images de la scène deviennent des textures de la carte graphique, envoyées une fois puis gardées en cache. Mesuré sur Pixel 7a (Sokoban World) : mémoire totale ≈ 405 Mo contre ≈ 330 Mo en mode processeur, stable sur 8 allers-retours carte ↔ jeu.
-- Overlay : un seul par fenêtre, remplace le précédent ; même surface bornée. Retrait à la fin, après 4 secondes maximum, et sur Deactivated/Stopped/Destroying.
+- Overlay : un seul par fenêtre ; un nouvel effet s'ajoute à la couche en place au lieu de la remplacer (les salves se superposent) ; même surface bornée. Retrait à la fin des particules, au plus tard 4 secondes après la dernière salve, et sur Deactivated/Stopped/Destroying. Sa réserve de particules est de 600.
 - Particules : tableau préalloué, capacité fixe (256 par défaut), émissions excédentaires abandonnées, SKPaint réutilisé. Réduction des animations coupe les effets.
 - Ne pas activer `android:largeHeap`. Ne pas ajouter de flou plein écran, saveLayer ou framebuffer hors écran sans budget mesuré.
 - Le budget du cache n'inclut pas toutes les allocations du codec, du compositeur, de MAUI ou du driver GPU. Mesurer le RSS natif, le pic de décodage et la répétition ouverture/fermeture sur un Android de faible mémoire.
