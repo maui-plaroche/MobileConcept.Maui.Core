@@ -29,6 +29,7 @@
         <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
         <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
         <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>icon.png</PackageIcon>
         <NeutralLanguage>en</NeutralLanguage>
         <Configurations>Debug;Release</Configurations>
 
@@ -46,6 +47,7 @@
 
     <ItemGroup>
         <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
+        <None Include="../icon.png" Pack="true" PackagePath="\" />
     </ItemGroup>
 
     <ItemGroup>

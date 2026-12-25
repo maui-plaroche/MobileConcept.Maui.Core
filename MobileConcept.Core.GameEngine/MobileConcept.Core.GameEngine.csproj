@@ -6,6 +6,8 @@
     <PackageId>MobileConcept.Core.GameEngine</PackageId><Version>0.1.0</Version>
     <Description>Moteur de présentation 2.5D SkiaSharp : projection, animation et particules.</Description>
     <Authors>Mobile Concept</Authors><PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="SkiaSharp" Version="$(GameEngineSkiaVersion)" /></ItemGroup>
+  <ItemGroup><None Include="../icon.png" Pack="true" PackagePath="\" /></ItemGroup>
 </Project>
