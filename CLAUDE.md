@@ -79,11 +79,11 @@ This ensures consistent initialization order across all applications while allow
 **2. Three-Tier Lifecycle System**
 The library implements a hierarchical lifecycle event system:
 
-- **App Lifecycle** (Platform-specific): Maps Android `OnResume`/`OnPause` and iOS `OnActivated`/`OnResignActivation` to `OnAppEnterForegroundAsync`/`OnAppEnterBackgroundAsync`
+- **App Lifecycle** (Platform-specific): Maps Android `OnResume`/`OnPause` and iOS `OnActivated`/`OnResignActivation` (or `SceneOnActivated`/`SceneOnResignActivation` for apps on the UIKit scene lifecycle) to `OnAppEnterForegroundAsync`/`OnAppEnterBackgroundAsync`. No filter on the first activation: the foreground event is also raised at launch (measured on Android, 2026-12-25)
 - **Page Lifecycle** (MAUI standard): `OnAppearingAsync`/`OnDisappearingAsync` called when pages appear/disappear
 - **Navigation Lifecycle** (Custom): `InitializeAsync(params object[] args)` called when navigating with parameters
 
-All lifecycle events are asynchronous and propagate from the page to its bound ViewModel automatically when `EnableLifecycleEvents = true` is set in the page constructor.
+All lifecycle events are asynchronous and propagate from the page to its bound ViewModel. `OnAppearingAsync`/`OnDisappearingAsync` are always forwarded; `EnableLifecycleEvents` (`true` by default) only gates the app foreground/background calls. `OnAppStartAsync` is declared but never called by the package.
 
 **3. Type-Safe Generic Base Classes**
 - `BaseContentPage<TViewModel>`: Generic page base class enforcing ViewModel type at compile time
@@ -130,7 +130,7 @@ This provides an alternative to exception-based control flow for service layer o
 
 **Images/Helpers/** - Media processing (namespace `MobileConcept.Core.Images.Helpers`)
 - `ImageRotationHelper.shared.cs`: SkiaSharp-based EXIF-aware image rotation/resizing with two methods:
-  - `ResizeWithExifRotation()`: Exact dimensions with cropping (profile images)
+  - `ResizeWithExifRotation()`: Exact dimensions, no cropping (the image is stretched when the ratio differs)
   - `ResizeProportionalWithExifRotation()`: Max bounds preserving aspect ratio (gallery images)
 
 **Handlers/** - Empty directory reserved for custom control handlers
@@ -171,7 +171,7 @@ Services available via DI throughout app lifetime
 3. Create custom `AppBootstrapper : BootstrapperBase` and call `bootstrapper.Initialize()` after builder setup
 4. Create ViewModels inheriting from `ViewModelBase`
 5. Create Pages inheriting from `BaseContentPage<TViewModel>`
-6. Set `EnableLifecycleEvents = true` in page constructors
+6. Leave `EnableLifecycleEvents` at its default (`true`), or set it to `false` on a page that must not receive app foreground/background calls
 7. Use `INavigationService` for type-safe navigation
 
 ### Key Design Decisions
