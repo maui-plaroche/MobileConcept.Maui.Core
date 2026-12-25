@@ -13,13 +13,16 @@ internal interface IMapKitMapHost
     /// doit pas être signalée.</summary>
     bool ShouldReportRegion();
 
+    /// <summary>La zone visible vient d'être signalée à la carte MAUI.</summary>
+    void OnRegionReported();
+
     /// <summary>La carte vient de terminer un rendu.</summary>
     void OnMapRendered();
 }
 
 /// <summary>
 /// Délégué MapKit de base : signale la zone visible à la carte MAUI, sert les
-/// pins (vues, animations d'arrivée, sélection) et
+/// pins (vues, animations d'arrivée, sélection), rend le calque de tuiles et
 /// signale la carte prête. Une carte MapKit n'a qu'un
 /// délégué ; une app qui a besoin d'autres rappels (rendu de calques…) dérive
 /// donc de cette classe et la fournit par
@@ -48,6 +51,7 @@ public class MapKitMapDelegate : MKMapViewDelegate
     {
         if (Host is { } host && !host.ShouldReportRegion()) return;
         VirtualView?.SendRegionChanged(BoundsOf(mapView));
+        Host?.OnRegionReported();
     }
 
     /// <summary>Zone visible de la carte, en degrés.</summary>
@@ -73,6 +77,20 @@ public class MapKitMapDelegate : MKMapViewDelegate
     /// <summary>Pin touché : signalé à la carte MAUI.</summary>
     public override void DidSelectAnnotationView(MKMapView mapView, MKAnnotationView view) =>
         Host?.PinLayer?.OnViewSelected(mapView, view);
+
+    /// <summary>Rendu d'un calque : les tuiles de
+    /// <see cref="NativeMapView.TileLayer"/>, avec leur opacité. Une sous-classe
+    /// qui ajoute ses propres calques redéfinit cette méthode pour les siens et
+    /// appelle la base pour les autres.</summary>
+    public override MKOverlayRenderer OverlayRenderer(MKMapView mapView, IMKOverlay overlay) => overlay switch
+    {
+        MapKitTileOverlay tiles => new MKTileOverlayRenderer(tiles)
+        {
+            Alpha = (nfloat)Math.Clamp(tiles.Layer.Opacity, 0, 1),
+        },
+        MKTileOverlay tiles => new MKTileOverlayRenderer(tiles),
+        _ => new MKOverlayRenderer(overlay),
+    };
 
     /// <summary>Fin d'un rendu de la carte : le premier la déclare prête
     /// (<see cref="NativeMapView.MapReady"/>).</summary>

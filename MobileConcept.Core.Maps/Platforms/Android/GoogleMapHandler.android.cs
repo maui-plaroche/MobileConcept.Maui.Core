@@ -16,7 +16,7 @@ namespace MobileConcept.Core.Maps;
 /// <see cref="MapView"/> Google Maps, pilote son cycle de vie (elle vit hors
 /// fragment), attend la carte, applique la région demandée (y compris celle
 /// émise avant que la carte soit prête), signale la zone visible et les
-/// touchers et affiche les pins. Utilisable tel quel
+/// touchers, affiche les pins et le calque de tuiles. Utilisable tel quel
 /// (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app en
 /// dérive seulement pour ajouter ce que la carte ne sait pas faire (calques…),
 /// dans <see cref="OnMapReady"/> et <see cref="OnCameraIdle"/>.
@@ -38,18 +38,26 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
     private const int FlyOverZoomOutMs = 600;
     private const int FlyOverZoomInMs = 500;
 
+    /// <summary>Le calque de tuiles passe sous les formes posées sur la carte
+    /// (halo de la position à 0,5, formes d'une app à 0 par défaut).</summary>
+    private const float TileLayerZIndex = -1f;
+
     /// <summary>Correspondance des propriétés du contrôle ; à chaîner par une
     /// sous-classe qui en ajoute.</summary>
     public static readonly IPropertyMapper<TMap, GoogleMapHandler<TMap>> MapMapper =
         new PropertyMapper<TMap, GoogleMapHandler<TMap>>(ViewMapper)
         {
             [nameof(NativeMapView.ShowsUserLocation)] = static (handler, _) => handler.UpdateUserLocation(),
+            [nameof(NativeMapView.TileLayer)] = static (handler, _) => handler.UpdateTileLayer(),
         };
 
     private bool _connected;
     private GoogleMapPinLayer? _pinLayer;
     private int _navigation;
     private bool _flyingOver;
+    private MapTileLoadWatcher? _tileWatcher;
+    private GoogleMapTileProvider? _tileProvider;
+    private TileOverlay? _tileOverlay;
 
     /// <summary>Crée le handler avec la correspondance par défaut.</summary>
     public GoogleMapHandler() : base(MapMapper) { }
@@ -84,7 +92,9 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         _connected = true;
         _pinLayer = new GoogleMapPinLayer(VirtualView, platformView, MauiContext!);
         _pinLayer.Attach();
+        _tileWatcher = new MapTileLoadWatcher(MainThread.BeginInvokeOnMainThread, OnTilesLoaded);
         VirtualView.NavigationRequested += OnNavigationRequested;
+        VirtualView.TileLoadingWatchRequested += OnTileLoadingWatchRequested;
         platformView.GetMapAsync(new MapReadyCallback(HandleMapReady));
     }
 
@@ -95,8 +105,12 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         _navigation++;
         _flyingOver = false;
         VirtualView.NavigationRequested -= OnNavigationRequested;
+        VirtualView.TileLoadingWatchRequested -= OnTileLoadingWatchRequested;
         _pinLayer?.Detach();
         _pinLayer = null;
+        RemoveTileOverlay();
+        _tileWatcher?.Cancel();
+        _tileWatcher = null;
         VirtualView.SendMapReady(false);
         Map = null;
         platformView.OnPause();
@@ -252,6 +266,9 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         _pinLayer?.OnMapReady(map);
 
         map.SetOnMapClickListener(new MapClickListener(HandleMapClick));
+        // Attente demandée avant que la carte soit prête : elle suit la région rejouée ci-dessus.
+        if (view.IsWatchingTileLoading) _tileWatcher?.WatchNavigation();
+        UpdateTileLayer();
 
         OnMapReady(map);
         view.SendMapReady(true);
@@ -267,6 +284,7 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         view.SendRegionChanged(new MapBounds(
             visible.Southwest.Latitude, visible.Northeast.Latitude,
             visible.Southwest.Longitude, visible.Northeast.Longitude));
+        _tileWatcher?.OnRegionChanged();
 
         _pinLayer?.OnCameraIdle(map);
         OnCameraIdle(map);
@@ -329,6 +347,50 @@ public class GoogleMapHandler<TMap> : ViewHandler<TMap, MapView>
         set.SetInterpolator(new DecelerateInterpolator());
         set.AnimationEnd += (_, _) => parent.RemoveView(ripple);
         set.Start();
+    }
+
+    // ── Calque de tuiles ───────────────────────────────────────────────────
+
+    /// <summary>Pose, remplace ou retire le calque de
+    /// <see cref="NativeMapView.TileLayer"/>.</summary>
+    private void UpdateTileLayer()
+    {
+        // Carte pas prête : rejoué quand elle l'est.
+        if (Map is not { } map || _tileWatcher is not { } watcher) return;
+
+        var layer = VirtualView.TileLayer;
+        if (ReferenceEquals(layer, _tileProvider?.Layer)) return;
+
+        RemoveTileOverlay();
+        watcher.OnLayerChanged(layer is not null);
+        if (layer is null) return;
+
+        _tileProvider = new GoogleMapTileProvider(layer, watcher);
+        _tileOverlay = map.AddTileOverlay(new TileOverlayOptions()
+            .InvokeTileProvider(_tileProvider)
+            .InvokeTransparency((float)(1 - Math.Clamp(layer.Opacity, 0, 1)))
+            .InvokeZIndex(TileLayerZIndex));
+    }
+
+    private void RemoveTileOverlay()
+    {
+        _tileProvider?.Release();
+        _tileProvider = null;
+        _tileOverlay?.Remove();
+        _tileOverlay = null;
+    }
+
+    private void OnTileLoadingWatchRequested(object? sender, EventArgs e) =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            // Carte pas prête : l'attente est reprise quand elle l'est.
+            if (Map is null) return;
+            _tileWatcher?.WatchNavigation();
+        });
+
+    private void OnTilesLoaded()
+    {
+        if (((IElementHandler)this).VirtualView is TMap view) view.SendTilesLoaded();
     }
 
     private void HandleMapClick(LatLng point)

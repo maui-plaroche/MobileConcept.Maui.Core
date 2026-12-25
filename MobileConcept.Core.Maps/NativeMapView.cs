@@ -5,8 +5,9 @@ namespace MobileConcept.Core.Maps;
 /// <summary>
 /// Carte native : coquille MAUI portable, sans aucune notion métier. La carte
 /// réelle est créée par le handler de la plateforme (MapKit sur iOS, Google Maps
-/// sur Android). L'app fournit ses pins (<see cref="SetPins"/>) et leur dessin
-/// (<see cref="PinRenderer"/>) ; la carte s'occupe du reste.
+/// sur Android). L'app fournit ses pins (<see cref="SetPins"/>), leur dessin
+/// (<see cref="PinRenderer"/>) et, si elle en a, son calque de tuiles
+/// (<see cref="TileLayer"/>) ; la carte s'occupe du reste.
 /// <para>
 /// Les commandes passent par des événements et un état en attente, pas par des
 /// propriétés liables : chaque appel atteint ainsi le handler même si la valeur
@@ -206,4 +207,57 @@ public class NativeMapView : View
     /// <summary>Réservé aux handlers : signale le point touché.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void SendMapTapped(MapCoordinate coordinate) => MapTapped?.Invoke(this, coordinate);
+
+    /// <summary>Propriété liable de <see cref="TileLayer"/>.</summary>
+    public static readonly BindableProperty TileLayerProperty = BindableProperty.Create(
+        nameof(TileLayer), typeof(MapTileLayer), typeof(NativeMapView));
+
+    /// <summary>
+    /// Calque de tuiles affiché au-dessus du fond de carte et sous les pins ;
+    /// null (défaut) : aucun. Affecter un autre calque remplace le précédent,
+    /// null le retire. <see cref="TilesLoaded"/> est levé quand les tuiles d'un
+    /// calque tout juste posé sont chargées.
+    /// </summary>
+    public MapTileLayer? TileLayer
+    {
+        get => (MapTileLayer?)GetValue(TileLayerProperty);
+        set => SetValue(TileLayerProperty, value);
+    }
+
+    /// <summary>
+    /// Les tuiles attendues sont à l'écran : celles d'un <see cref="TileLayer"/>
+    /// tout juste posé, ou celles de la zone d'arrivée après
+    /// <see cref="WatchTileLoading"/>. Une tuile en échec compte comme chargée.
+    /// Sert typiquement à masquer un indicateur de chargement.
+    /// </summary>
+    public event EventHandler? TilesLoaded;
+
+    /// <summary>true entre <see cref="WatchTileLoading"/> et le
+    /// <see cref="TilesLoaded"/> qui lui répond : le handler reprend l'attente
+    /// si la carte native n'existait pas encore.</summary>
+    public bool IsWatchingTileLoading { get; private set; }
+
+    /// <summary>Levé par <see cref="WatchTileLoading"/> à destination du handler.</summary>
+    public event EventHandler? TileLoadingWatchRequested;
+
+    /// <summary>
+    /// À appeler juste avant un déplacement (<see cref="NavigateTo"/>) :
+    /// <see cref="TilesLoaded"/> sera levé une fois la carte arrivée et les
+    /// tuiles de la zone chargées, au plus tard trois secondes après l'arrivée.
+    /// Si la carte ne bouge finalement pas, il est levé quand même. Sans calque,
+    /// il suit simplement l'arrivée.
+    /// </summary>
+    public void WatchTileLoading()
+    {
+        IsWatchingTileLoading = true;
+        TileLoadingWatchRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Réservé aux handlers : signale la fin du chargement des tuiles.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void SendTilesLoaded()
+    {
+        IsWatchingTileLoading = false;
+        TilesLoaded?.Invoke(this, EventArgs.Empty);
+    }
 }

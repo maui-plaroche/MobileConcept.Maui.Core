@@ -11,8 +11,8 @@ namespace MobileConcept.Core.Maps;
 /// <summary>
 /// Handler iOS d'une <see cref="NativeMapView"/> : crée la carte MapKit, lui
 /// pose son délégué, applique la région demandée (y compris celle émise avant
-/// la connexion), signale la zone visible et les touchers et affiche les pins.
-/// Utilisable tel
+/// la connexion), signale la zone visible et les touchers, affiche les pins et
+/// le calque de tuiles. Utilisable tel
 /// quel (<see cref="MapsAppBuilderExtensions.UseMobileConceptMaps"/>) ; une app
 /// en dérive seulement pour ajouter ce que la carte ne sait pas faire :
 /// <code>
@@ -40,6 +40,7 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
             [nameof(NativeMapView.EdgeToEdge)] = static (handler, _) => handler.UpdateEdgeToEdge(),
             [nameof(NativeMapView.ShowsUserLocation)] = static (handler, view) =>
                 handler.PlatformView.ShowsUserLocation = view.ShowsUserLocation,
+            [nameof(NativeMapView.TileLayer)] = static (handler, _) => handler.UpdateTileLayer(),
         };
 
     private MKMapViewDelegate? _delegate;
@@ -47,6 +48,8 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     private int _navigation;
     private bool _flyingOver;
     private bool _regionSkipped;
+    private MapTileLoadWatcher? _tileWatcher;
+    private MapKitTileOverlay? _tileOverlay;
     private UITapGestureRecognizer? _tap;
     private bool _rendered;
 
@@ -65,6 +68,8 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         _regionSkipped = true;
         return false;
     }
+
+    void IMapKitMapHost.OnRegionReported() => _tileWatcher?.OnRegionChanged();
 
     void IMapKitMapHost.OnMapRendered()
     {
@@ -95,10 +100,15 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
         _delegate = CreateMapDelegate();
         platformView.Delegate = _delegate;
         _pinLayer = new MapKitPinLayer(VirtualView, platformView);
+        _tileWatcher = new MapTileLoadWatcher(MainThread.BeginInvokeOnMainThread, OnTilesLoaded);
         _tap = CreateTapRecognizer(platformView);
         platformView.AddGestureRecognizer(_tap);
 
         VirtualView.NavigationRequested += OnNavigationRequested;
+        VirtualView.TileLoadingWatchRequested += OnTileLoadingWatchRequested;
+
+        // Attente demandée avant la connexion : elle suit la région rejouée ci-dessous.
+        if (VirtualView.IsWatchingTileLoading) _tileWatcher.WatchNavigation();
 
         // Rejoue la navigation émise avant la connexion, sinon la région initiale.
         if ((VirtualView.PendingRegion ?? VirtualView.InitialRegion) is { } region)
@@ -112,10 +122,14 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     protected override void DisconnectHandler(MKMapView platformView)
     {
         VirtualView.NavigationRequested -= OnNavigationRequested;
+        VirtualView.TileLoadingWatchRequested -= OnTileLoadingWatchRequested;
         _navigation++;
         _flyingOver = false;
         _pinLayer?.Detach();
         _pinLayer = null;
+        RemoveTileOverlay();
+        _tileWatcher?.Cancel();
+        _tileWatcher = null;
         if (_tap is { } tap)
         {
             platformView.RemoveGestureRecognizer(tap);
@@ -195,7 +209,10 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
             // Cas limite : descente appliquée sans animation. Son signal vient
             // d'être filtré avec celui du recul, il est rejoué ici.
             if (_regionSkipped && IsCenteredOn(region))
+            {
                 VirtualView.SendRegionChanged(MapKitMapDelegate.BoundsOf(PlatformView));
+                _tileWatcher?.OnRegionChanged();
+            }
 
             if (request.Ripple) AddRipple();
         }));
@@ -249,6 +266,42 @@ public class MapKitMapHandler<TMap> : ViewHandler<TMap, MKMapView>, IMapKitMapHo
     {
         if (PlatformView is EdgeToEdgeMapView map)
             map.HidesScrollEdgeEffect = VirtualView.EdgeToEdge;
+    }
+
+    // ── Calque de tuiles ───────────────────────────────────────────────────
+
+    /// <summary>Pose, remplace ou retire le calque de
+    /// <see cref="NativeMapView.TileLayer"/>.</summary>
+    private void UpdateTileLayer()
+    {
+        if (_tileWatcher is not { } watcher) return;   // handler déconnecté
+
+        var layer = VirtualView.TileLayer;
+        if (ReferenceEquals(layer, _tileOverlay?.Layer)) return;
+
+        RemoveTileOverlay();
+        watcher.OnLayerChanged(layer is not null);
+        if (layer is null) return;
+
+        // Au-dessus des libellés du fond de carte, sous les pins.
+        _tileOverlay = new MapKitTileOverlay(layer, watcher);
+        PlatformView.AddOverlay(_tileOverlay, MKOverlayLevel.AboveLabels);
+    }
+
+    private void RemoveTileOverlay()
+    {
+        if (_tileOverlay is not { } overlay) return;
+        overlay.Release();
+        PlatformView.RemoveOverlay(overlay);
+        _tileOverlay = null;
+    }
+
+    private void OnTileLoadingWatchRequested(object? sender, EventArgs e) =>
+        MainThread.BeginInvokeOnMainThread(() => _tileWatcher?.WatchNavigation());
+
+    private void OnTilesLoaded()
+    {
+        if (((IElementHandler)this).VirtualView is TMap view) view.SendTilesLoaded();
     }
 
     // ── Toucher de la carte ────────────────────────────────────────────────
