@@ -41,7 +41,7 @@ dotnet add package CommunityToolkit.Mvvm
 ## Requirements
 
 - .NET 10 (targets `net10.0-android` and `net10.0-ios`)
-- .NET MAUI 10
+- .NET MAUI 10.0.110 or later. On .NET 10, a workload that brings an older MAUI stops the restore with `NU1605`: set `<MauiVersion>10.0.110</MauiVersion>` in the app's `.csproj`
 - Android API 23+, iOS 15+
 
 ---
