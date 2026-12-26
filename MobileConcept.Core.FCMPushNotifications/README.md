@@ -52,19 +52,6 @@ app's `.csproj`:
 
 A new .NET 11 project needs neither.
 
-On .NET 10, the restore also prints `NU1608` warnings about `Xamarin.AndroidX.Lifecycle.*`:
-AndroidX Fragment 1.9 needs Lifecycle 2.11, while MAUI 10 references three Lifecycle
-packages at 2.9. The build succeeds with them. To align the versions, which removes the
-warnings, add this to the app's `.csproj` (these are the versions a .NET 11 app gets):
-
-```xml
-<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-    <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData" Version="2.11.0.1" />
-    <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData.Core.Ktx" Version="2.11.0.1" />
-    <PackageReference Include="Xamarin.AndroidX.Lifecycle.Process" Version="2.11.0.1" />
-</ItemGroup>
-```
-
 ## Set up, step by step
 
 ### 1. Firebase console
@@ -372,7 +359,6 @@ package (see the FAQ).
 | Build warning "no Firebase configuration file" | The file names and folders of step 3. |
 | Restore stops with `NU1605` on `Microsoft.Maui.Controls` | `<MauiVersion>` (see [Requirements](#requirements)). |
 | Android build: `uses-sdk:minSdkVersion … cannot be smaller than version 24` | `<SupportedOSPlatformVersion>` (see [Requirements](#requirements)). |
-| Restore warnings `NU1608` on `Xamarin.AndroidX.Lifecycle.*` (.NET 10) | The three package references of [Requirements](#requirements). |
 | Android build: `Type androidx.fragment.app.FragmentKt is defined multiple times` | You use a project reference, or your app holds `Xamarin.AndroidX.Fragment.Ktx` back: reference version 1.9.1 or later. The NuGet package already does it. |
 | iOS: the app stops at launch, "could not find a valid GoogleService-Info.plist" | The file is not in the app bundle: step 3. |
 | `RegisterDeviceAsync` returns `permission_denied` | Call `RequestPermissionAsync` first. |
@@ -475,13 +461,18 @@ file of the configuration being built.
 | Android | `Xamarin.Firebase.Messaging` | 124.1.2 |
 | Android | `Xamarin.GooglePlayServices.Base` | 118.11.1.1 |
 | Android | `Xamarin.AndroidX.Fragment.Ktx` | 1.9.1 |
+| Android | `Xamarin.AndroidX.Lifecycle.LiveData`, `Xamarin.AndroidX.Lifecycle.Process` | 2.11.0.1 |
 | iOS | `AdamE.Firebase.iOS.CloudMessaging`, `AdamE.Firebase.iOS.Core` | 12.10.0 |
 
 The package does not depend on `MobileConcept.Core`: you can install push on its
-own. `Xamarin.AndroidX.Fragment.Ktx` is there for alignment only: Google Play services
-asks for AndroidX Fragment 1.9, where the `fragment-ktx` classes moved into
-`fragment`, while MAUI still brings `Fragment.Ktx` 1.8 with the same classes. The
-iOS bindings follow Firebase iOS 12, whose frameworks ship their privacy manifests.
+own. Three Android packages are there for alignment only. Google Play services asks
+for AndroidX Fragment 1.9, where the `fragment-ktx` classes moved into `fragment`,
+while MAUI still brings `Fragment.Ktx` 1.8 with the same classes: without
+`Fragment.Ktx` 1.9.1 the Android build fails. Fragment 1.9 in turn needs Lifecycle
+2.11, while a MAUI 10 app keeps `Lifecycle.LiveData` and `Lifecycle.Process` at 2.9:
+without these two, a .NET 10 app restores with `NU1608` warnings. A .NET 11 app
+already resolves these versions. The iOS bindings follow Firebase iOS 12, whose
+frameworks ship their privacy manifests.
 
 ## License
 

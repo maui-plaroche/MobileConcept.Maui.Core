@@ -68,6 +68,12 @@
              qui contient les mêmes classes : sans cette référence, l'app échoue à la
              compilation Android (« FragmentKt is defined multiple times »). -->
         <PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" Version="1.9.1" />
+        <!-- Fragment 1.9 exige AndroidX Lifecycle 2.11, alors qu'une app MAUI 10 garde
+             Lifecycle.LiveData et Lifecycle.Process en 2.9 : sans ces deux références,
+             elle restaure avec des avertissements NU1608 (versions hors contrainte).
+             Une app .NET 11 obtient déjà ces versions. -->
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData" Version="2.11.0.1" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.Process" Version="2.11.0.1" />
     </ItemGroup>
 
     <!-- Bindings Firebase iOS — AdamE.Firebase.iOS.* (continuation maintenue des
