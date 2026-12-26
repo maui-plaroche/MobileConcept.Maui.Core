@@ -38,7 +38,8 @@
         <Configurations>Debug;Release</Configurations>
 
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
-        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">23.0</SupportedOSPlatformVersion>
+        <!-- 24 : minimum exigé par Google Play services 118.12 (fusion des manifestes de l'app). -->
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
 
         <NoBuild>false</NoBuild>
         <IncludeBuildOutput>true</IncludeBuildOutput>
@@ -59,8 +60,15 @@
 
     <!-- Bindings Firebase Android (binding officiel Xamarin maintenu par Microsoft) -->
     <ItemGroup Condition="$(TargetFramework.Contains('-android'))">
-        <PackageReference Include="Xamarin.Firebase.Messaging" Version="124.*" />
-        <PackageReference Include="Xamarin.GooglePlayServices.Base" Version="118.*" />
+        <!-- Versions exactes : une version flottante est figée au paquetage sur la
+             dernière parue, ce qui change les dépendances du paquet sans le dire. -->
+        <PackageReference Include="Xamarin.Firebase.Messaging" Version="124.1.2" />
+        <PackageReference Include="Xamarin.GooglePlayServices.Base" Version="118.11.1.1" />
+        <!-- GooglePlayServices.Base 118.11 exige AndroidX Fragment 1.9, où les classes
+             de fragment-ktx ont rejoint fragment. MAUI apporte encore Fragment.Ktx 1.8,
+             qui contient les mêmes classes : sans cette référence, l'app échoue à la
+             compilation Android (« FragmentKt is defined multiple times »). -->
+        <PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" Version="1.9.1" />
     </ItemGroup>
 
     <!-- Bindings Firebase iOS — AdamE.Firebase.iOS.* (continuation maintenue des
