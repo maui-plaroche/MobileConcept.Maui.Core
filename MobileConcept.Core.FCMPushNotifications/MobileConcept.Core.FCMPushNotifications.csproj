@@ -16,7 +16,7 @@
         <Version>1.0.0</Version>
         <Authors>Paulin Laroche</Authors>
         <Company>Mobile Concept</Company>
-        <Description>Native FCM push notifications for .NET MAUI (iOS + Android), with backend-agnostic token registration and topic management. Transport-only abstraction — the consuming app declines categories and payload conventions.</Description>
+        <Description>Native FCM push notifications for .NET MAUI (iOS + Android), with backend-agnostic token registration and topic management. Transport-only abstraction: the consuming app defines its own categories and payload conventions.</Description>
         <PackageTags>maui, dotnet, mobile, android, ios, push, notifications, fcm, firebase, cross-platform</PackageTags>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <Copyright>© Mobile Concept. All rights reserved.</Copyright>
