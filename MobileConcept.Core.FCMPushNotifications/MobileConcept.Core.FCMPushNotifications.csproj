@@ -51,9 +51,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- ProjectReference local plutôt que NuGet (1.0.6 pas encore publié sur nuget.org).
-             Au moment de publier FCMPushNotifications, swap pour PackageReference. -->
-        <ProjectReference Include="..\MobileConcept.Core\MobileConcept.Core.csproj" />
+        <!-- Pas de dépendance vers MobileConcept.Core : ce paquet n'en utilise rien, et
+             une app peut installer le push sans le reste. -->
         <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
         <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     </ItemGroup>
