@@ -1,70 +1,58 @@
 <Project>
 
-    <!-- ==========================================================
-         Android : auto-déclare google-services.json si présent
-         à l'emplacement conventionnel Platforms/Android/.
-         ========================================================== -->
-    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
-        <GoogleServicesJson
-            Include="$(MSBuildProjectDirectory)\Platforms\Android\google-services.json"
-            Condition="Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.json')" />
+    <!-- Imported into the app's project when the package is installed from NuGet
+         (a project reference does not import it). It declares the app's Firebase
+         configuration files, so the app's .csproj does not have to.
+
+         For each platform the first file that exists is used:
+           1. the file of the current configuration
+                Platforms/Android/google-services.$(Configuration).json
+                Platforms/iOS/GoogleService-Info.$(Configuration).plist
+           2. the plain file
+                Platforms/Android/google-services.json
+                Platforms/iOS/GoogleService-Info.plist
+
+         Nothing is copied or written in the app's folder: the file is chosen when
+         the project is evaluated, so a build always uses the file of its own
+         configuration. -->
+
+    <PropertyGroup>
+        <_FcmAndroidConfig Condition="Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.$(Configuration).json')">Platforms\Android\google-services.$(Configuration).json</_FcmAndroidConfig>
+        <_FcmAndroidConfig Condition="'$(_FcmAndroidConfig)' == '' And Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.json')">Platforms\Android\google-services.json</_FcmAndroidConfig>
+
+        <_FcmIosConfig Condition="Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.$(Configuration).plist')">Platforms\iOS\GoogleService-Info.$(Configuration).plist</_FcmIosConfig>
+        <_FcmIosConfig Condition="'$(_FcmIosConfig)' == '' And Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist')">Platforms\iOS\GoogleService-Info.plist</_FcmIosConfig>
+    </PropertyGroup>
+
+    <!-- Android: the file is turned into resources by the Google Play services
+         build task. The Remove drops a declaration the app made itself for the
+         same files, so that one file only is processed. -->
+    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android' And '$(_FcmAndroidConfig)' != ''">
+        <GoogleServicesJson Remove="Platforms\Android\google-services.json;Platforms\Android\google-services.$(Configuration).json" />
+        <GoogleServicesJson Include="$(_FcmAndroidConfig)" />
     </ItemGroup>
 
-    <!-- ==========================================================
-         iOS : auto-déclare GoogleService-Info.plist en BundleResource.
-         ========================================================== -->
-    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
-        <BundleResource
-            Include="$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist"
-            Condition="Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist')" />
+    <!-- iOS: Firebase reads GoogleService-Info.plist at the root of the app bundle,
+         whatever the name and the folder of the file in the project. -->
+    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios' And '$(_FcmIosConfig)' != ''">
+        <BundleResource Remove="Platforms\iOS\GoogleService-Info.plist;Platforms\iOS\GoogleService-Info.$(Configuration).plist" />
+        <BundleResource Include="$(_FcmIosConfig)" LogicalName="GoogleService-Info.plist" />
     </ItemGroup>
 
-    <!-- ==========================================================
-         Swap dev/prod : copie google-services.{Debug|Release}.json
-         vers google-services.json selon $(Configuration). Permet de
-         maintenir 2 fichiers Firebase distincts (voxmap-dev / voxmap-prod)
-         et de switcher automatiquement au build.
-         ========================================================== -->
-    <Target Name="_FCMPush_SwapFirebaseConfig" BeforeTargets="Build">
-
-        <Copy
-            Condition="'$(Configuration)' == 'Debug' AND '$(TargetPlatformIdentifier)' == 'android' AND Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.Debug.json')"
-            SourceFiles="$(MSBuildProjectDirectory)\Platforms\Android\google-services.Debug.json"
-            DestinationFiles="$(MSBuildProjectDirectory)\Platforms\Android\google-services.json"
-            SkipUnchangedFiles="true" />
-
-        <Copy
-            Condition="'$(Configuration)' == 'Release' AND '$(TargetPlatformIdentifier)' == 'android' AND Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.Release.json')"
-            SourceFiles="$(MSBuildProjectDirectory)\Platforms\Android\google-services.Release.json"
-            DestinationFiles="$(MSBuildProjectDirectory)\Platforms\Android\google-services.json"
-            SkipUnchangedFiles="true" />
-
-        <Copy
-            Condition="'$(Configuration)' == 'Debug' AND '$(TargetPlatformIdentifier)' == 'ios' AND Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Debug.plist')"
-            SourceFiles="$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Debug.plist"
-            DestinationFiles="$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist"
-            SkipUnchangedFiles="true" />
-
-        <Copy
-            Condition="'$(Configuration)' == 'Release' AND '$(TargetPlatformIdentifier)' == 'ios' AND Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Release.plist')"
-            SourceFiles="$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Release.plist"
-            DestinationFiles="$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist"
-            SkipUnchangedFiles="true" />
-    </Target>
-
-    <!-- ==========================================================
-         Warning si les fichiers Firebase attendus sont absents.
-         Le NuGet ne peut pas les fournir (secrets app-specific),
-         mais on guide l'utilisateur.
-         ========================================================== -->
-    <Target Name="_FCMPush_WarnIfMissing" BeforeTargets="Build">
-        <Warning
-            Condition="'$(TargetPlatformIdentifier)' == 'android' AND !Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.json') AND !Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.Debug.json') AND !Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.Release.json')"
-            Text="[MobileConcept.Core.FCMPushNotifications] google-services.json manquant dans Platforms/Android/ — les notifications push ne fonctionneront pas. Télécharge depuis Firebase Console." />
+    <!-- The package cannot ship these files: they belong to the app's own Firebase
+         project. Without them Firebase does not start. -->
+    <Target Name="_FcmWarnWhenFirebaseConfigIsMissing" BeforeTargets="BeforeBuild">
+        <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+            <_FcmIosDeclared Include="@(BundleResource)" Condition="'%(BundleResource.LogicalName)' == 'GoogleService-Info.plist' Or '%(BundleResource.Link)' == 'GoogleService-Info.plist' Or '%(Filename)%(Extension)' == 'GoogleService-Info.plist'" />
+        </ItemGroup>
 
         <Warning
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' AND !Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist') AND !Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Debug.plist') AND !Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.Release.plist')"
-            Text="[MobileConcept.Core.FCMPushNotifications] GoogleService-Info.plist manquant dans Platforms/iOS/ — les notifications push ne fonctionneront pas. Télécharge depuis Firebase Console." />
+            Condition="'$(TargetPlatformIdentifier)' == 'android' And '@(GoogleServicesJson)' == ''"
+            Text="MobileConcept.Core.FCMPushNotifications: no Firebase configuration file. Download google-services.json from the Firebase console and put it in Platforms/Android/ (or google-services.$(Configuration).json). Without it Firebase does not start and the app receives no push notification." />
+
+        <Warning
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' And '@(_FcmIosDeclared)' == ''"
+            Text="MobileConcept.Core.FCMPushNotifications: no Firebase configuration file. Download GoogleService-Info.plist from the Firebase console and put it in Platforms/iOS/ (or GoogleService-Info.$(Configuration).plist). Without it Firebase does not start and the app receives no push notification." />
     </Target>
 
 </Project>
