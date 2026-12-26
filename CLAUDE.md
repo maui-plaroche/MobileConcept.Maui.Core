@@ -191,3 +191,13 @@ Services available via DI throughout app lifetime
 - Version controlled in `.csproj`: Update `<Version>1.0.6</Version>` before packing
 - Package includes XML documentation from `<GenerateDocumentationFile>`
 - README.md and icon.png are included from parent directory
+
+### Checking a package before it is published
+
+The apps consume these libraries through project references. A project reference compiles the code and nothing else: the package's dependencies, its `build/*.targets`, its minimum versions and its README steps are not exercised. Before publishing a package, install it the way a stranger would:
+
+1. `dotnet pack` into a local folder, and create an app from the template (`dotnet new maui`), once on .NET 11 and once on .NET 10 for a package that targets `net10.0`.
+2. Give that app a `nuget.config` with the local folder and nuget.org as sources, and its own `globalPackagesFolder`. Without it the unpublished build lands in the machine's global cache under the final version number, and the published package is never downloaded afterwards.
+3. Follow the package's README in that app, then build Android (Debug and Release) and iOS, and look at what was produced (merged manifest, app bundle).
+
+Found this way in December 2026 on the FCM package, all invisible from the apps: an Android build failure the apps worked around in their own `.csproj`, a Firebase file that did not reach the iOS bundle, a Debug/Release switch that ran too late, a wrong minimum Android version. Package references use exact versions: a floating version is frozen at pack time on the latest release.
