@@ -13,7 +13,7 @@ public static partial class NativePopup
     {
         var activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
         if (activity is null || activity.IsFinishing || activity.IsDestroyed)
-            throw new InvalidOperationException("Aucune activité Android active pour afficher la popup.");
+            throw new InvalidOperationException("No active Android activity to show the popup.");
 
         var native = root.ToPlatform(mauiContext);
 

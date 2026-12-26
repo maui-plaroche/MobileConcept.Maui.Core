@@ -9,7 +9,7 @@ public static partial class NativePopup
     private static partial PopupBase PlatformShow(Page host, Grid root, IMauiContext mauiContext, NativePopupOptions options)
     {
         var presenter = TopViewController(host)
-            ?? throw new InvalidOperationException("Aucun contrôleur iOS sur lequel présenter la popup.");
+            ?? throw new InvalidOperationException("No iOS view controller to present the popup from.");
 
         var native = root.ToPlatform(mauiContext);
         var controller = new PopupViewController(native, options.OverlayOpacity);

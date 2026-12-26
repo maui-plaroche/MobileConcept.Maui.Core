@@ -58,14 +58,14 @@ public static partial class NativePopup
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(content);
         if (!MainThread.IsMainThread)
-            throw new InvalidOperationException("NativePopup.Show doit être appelé sur le thread principal.");
+            throw new InvalidOperationException("NativePopup.Show must be called on the main thread.");
         if (content.Parent is not null)
-            throw new InvalidOperationException("Le contenu de la popup a déjà un parent.");
+            throw new InvalidOperationException("The popup content already has a parent.");
 
         options ??= new NativePopupOptions();
         var mauiContext = host.Handler?.MauiContext
             ?? Application.Current?.Windows.FirstOrDefault()?.Handler?.MauiContext
-            ?? throw new InvalidOperationException("Aucun contexte MAUI : la page n'est pas affichée.");
+            ?? throw new InvalidOperationException("No MAUI context: the host page is not displayed.");
 
         // Racine MAUI plein écran : c'est le moteur de mise en page de MAUI qui
         // mesure et place le contenu, exactement comme dans une page.
