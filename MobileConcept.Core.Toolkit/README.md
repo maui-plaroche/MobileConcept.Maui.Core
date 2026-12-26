@@ -6,8 +6,25 @@ UI building blocks for .NET MAUI 11 (iOS + Android), built on **public MAUI APIs
 dotnet add package MobileConcept.Core.Toolkit
 ```
 
-Targets `net11.0-android` and `net11.0-ios`. Android API 24+, iOS 15+. No set-up
-call in `MauiProgram.cs`.
+## Requirements and set-up
+
+| | |
+|---|---|
+| .NET / MAUI | .NET 11 and MAUI 11. The package targets `net11.0-android` and `net11.0-ios` only: on a .NET 10 app the restore stops with `NU1202`. |
+| Android | API 24+ |
+| iOS | 15+ |
+
+There is nothing to configure: no call in `MauiProgram.cs`, no handler to
+register, no platform file to edit. Install the package and call
+`NativePopup.Show`.
+
+## Why public APIs only
+
+.NET 11 runs MAUI apps on CoreCLR by default, and CoreCLR enforces member access
+where Mono did not. A library compiled against members of MAUI that are not public
+can then fail at run time with `MethodAccessException`, on the first call that
+reaches them. Everything in this package goes through `ToPlatform()` and MAUI's
+own layout, so it does not depend on what MAUI keeps internal.
 
 ## NativePopup
 
@@ -30,8 +47,9 @@ await popup.CloseAsync();
 - Shows above modal pages and bottom sheets that are already presented.
 - Layout is done by MAUI itself (the content is hosted in a full-screen `Grid`),
   so `WidthRequest`, `HorizontalOptions`, shadows, gestures and animations behave as in a page.
+- The content is attached to the page you pass: it resolves that page's resources
+  and the app's, styles included.
 - Call `Show` on the main thread; the content must not already have a parent.
-  Otherwise `Show` throws `InvalidOperationException`.
 
 ### Example: a confirmation that returns its answer
 
@@ -92,6 +110,18 @@ finally
 }
 ```
 
+### How it closes
+
+| What happens | `DismissOnOutsideTap = false` | `DismissOnOutsideTap = true` |
+|---|---|---|
+| `CloseAsync()` | closes | closes |
+| Tap outside the content | nothing | closes |
+| Android back button | nothing | closes |
+| iOS: the modal page or the sheet under the popup is dismissed | closes | closes |
+
+`Closed` is raised once, after the popup has left the screen. The content is then
+detached: it has no parent any more.
+
 ### Reference
 
 | `NativePopupOptions` | Default | Description |
@@ -107,3 +137,24 @@ finally
 | `IsOpen` | `true` while the popup is on screen. |
 | `Closed` | Raised once when the popup has left the screen, whatever the cause. |
 | `CloseAsync()` | Closes the popup. Does nothing when it is already closed. |
+
+`Show` throws `InvalidOperationException` when it cannot display the popup:
+
+| Message | Cause |
+|---|---|
+| `NativePopup.Show must be called on the main thread.` | Called from a background thread. |
+| `The popup content already has a parent.` | The view is already in a page or in another popup. |
+| `No MAUI context: the host page is not displayed.` | The page passed as host is not on screen. |
+| `No active Android activity to show the popup.` | Android: the activity is finishing or destroyed. |
+| `No iOS view controller to present the popup from.` | iOS: no window to present from. |
+
+### What it does not do
+
+- It shows one view. A title, buttons or a result are yours to build, as in the
+  confirmation example.
+- It has no setting for the transition: Android uses its dialog transition, iOS a
+  cross-dissolve.
+
+## License
+
+MIT
